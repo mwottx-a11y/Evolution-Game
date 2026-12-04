@@ -4,7 +4,7 @@ import { Sim } from './sim/sim.js';
 import { hashStr } from './sim/rng.js';
 import { TRAIT_BY_ID } from './sim/traits.js';
 import { View, LENSES } from './render/view.js';
-import { UI, randomSeed } from './ui.js';
+import { UI, randomSeed, mutName, mutAmt } from './ui.js';
 import { Sound } from './audio.js';
 
 const SAVE_KEY = 'clade.save.v1', HINT_KEY = 'clade.hints.v1';
@@ -61,6 +61,7 @@ const game = {
         [5, { kind: 'info', title: 'Call your kind', text: 'Tap anywhere in the world and they will gather there. Lead them to food, away from harm.' }],
         [16, { kind: 'info', title: 'Mutate', text: 'The ring at the bottom fills as your lineage lives. When it glows, choose a mutation.' }],
         [30, { kind: 'info', title: 'Read the world', text: 'Lens shows heat, poison and light. Life shows what is killing your kind. Pinch to zoom.' }],
+        [48, { kind: 'info', title: 'Every birth is a gamble', text: 'Children copy their parent with small errors. Now and then one carries a large mutation. Most vanish. A few spread until every one of your kind has them. Births fill the ring.' }],
       ];
       store.set(HINT_KEY, '1');
     }
@@ -142,8 +143,24 @@ const game = {
         case 'speciation': {
           const mine = sim.species[ev.parent].isPlayer;
           this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
-          this.ui.toast({ kind: mine ? 'warn' : 'info', title: mine ? 'Your lineage has split' : 'A new species', html: ev.predator ? `${name(ev.child)} has branched from ${mine ? 'your kind' : name(ev.parent)} and acquired a taste for flesh.` : mine ? `${name(ev.child)} has branched from your kind. Kin, and now competition.` : `${name(ev.child)} has branched from ${name(ev.parent)}.`, x: ev.x, y: ev.y });
+          this.ui.toast({ kind: mine ? 'warn' : 'info', title: mine ? 'Your lineage has split' : 'A new species', html: ev.predator ? `${name(ev.child)} has branched from ${mine ? 'your kind' : name(ev.parent)} and acquired a taste for flesh.` : ev.fromSub ? `The subspecies <em>${ev.fromSub}</em> of ${mine ? 'your kind' : name(ev.parent)} has drifted too far to mix back. It is its own species now: ${name(ev.child)}.${mine ? ' Kin, and competition.' : ''}` : mine ? `${name(ev.child)} has branched from your kind. Kin, and now competition.` : `${name(ev.child)} has branched from ${name(ev.parent)}.`, x: ev.x, y: ev.y });
           this.sound.play('speciate');
+          break;
+        }
+        case 'sweep':
+          this.ui.toast({ kind: 'info', title: 'A mutation is taking over', html: `<em>${mutName(ev.g, ev.d, sim.world.era.land)}</em> (${mutAmt(ev.d)}) is now carried by most of your kind.` }, 5000);
+          break;
+        case 'fixed':
+          this.ui.toast({ kind: 'good', title: 'Mutation fixed', html: `<em>${mutName(ev.g, ev.d, sim.world.era.land)}</em> (${mutAmt(ev.d)}) began in one newborn ${ev.gens} ${ev.gens === 1 ? 'generation' : 'generations'} ago. Every one of your kind carries it now.` }, 8000);
+          this.sound.play('good');
+          break;
+        case 'subspecies': {
+          const sp = sim.species[ev.sp], sb = sp.subs[ev.k];
+          if (!sb) break;
+          if (!sp.isPlayer && (sp.pop < 20 || Math.random() < 0.5)) break;
+          this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
+          this.ui.toast({ kind: sp.isPlayer ? 'good' : 'info', title: sp.isPlayer ? 'A subspecies of yours' : 'A subspecies emerges', html: `<em>${sp.genus} ${sp.epithet} ${sb.name}</em>: ${sb.pop} that live apart from the rest and have begun to differ. Still ${sp.isPlayer ? 'yours' : 'one species'}, for now.`, x: ev.x, y: ev.y }, 8000);
+          if (sp.isPlayer) this.sound.play('speciate');
           break;
         }
         case 'rivalTrait':

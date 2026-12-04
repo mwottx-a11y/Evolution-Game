@@ -187,6 +187,20 @@ h1, h2 { font-family: var(--display); font-weight: 400; margin: 0; text-wrap: ba
 .sp-traits span { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); font-size: 11.5px; }
 .sp-traits span.key { border-color: var(--amber); color: var(--amber); }
 .sp-causes { color: var(--dim); }
+.sp-her { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 12.5px; }
+.sp-her h4 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--glow); }
+.sp-her p { margin: 0; color: var(--dim); }
+.sp-her b { color: var(--ink); font-weight: 600; }
+.sp-her small { color: var(--dim); font-size: 11px; }
+.sp-count { font-variant-numeric: tabular-nums; }
+.sp-fixed { color: var(--ink) !important; }
+.sp-mut { display: grid; grid-template-columns: auto 1fr 3.2em; gap: 4px 10px; align-items: center; }
+.sp-mut > span:nth-child(3n) { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.sp-subs { display: grid; grid-template-columns: auto 2.6em 1fr; gap: 5px 10px; align-items: center; }
+.sp-subs > span { display: flex; align-items: center; gap: 7px; color: var(--dim); font-size: 11.5px; }
+.sp-subs > span:nth-child(3n + 2) { justify-content: flex-end; font-variant-numeric: tabular-nums; color: var(--ink); }
+.sp-subs em { font-family: 'Instrument Serif', serif; font-size: 15px; color: var(--ink); }
+.sp-subs .sp-dot { flex: none; }
 .sp-causes b { color: var(--coral); font-weight: 600; }
 .sp-genes { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; align-items: center; color: var(--dim); font-size: 11.5px; }
 .sp-genes .meter { height: 4px; }

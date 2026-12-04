@@ -17,7 +17,18 @@ const MAX_SPECIES = 7;
 const PHOTO_ERA = [1, 0.8, 0.25, 0.1, 0.1];
 const CHEMO_ERA = [1, 0.8, 0.3, 0.15, 0.15];
 
-export const ST = { IDLE: 0, WANDER: 1, FORAGE: 2, HUNT: 3, FLEE: 4, RALLY: 5, MIGRATE: 6, HERD: 7 };
+export const ST = { IDLE: 0, WANDER: 1, FORAGE: 2, HUNT: 3, FLEE: 4, RALLY: 5, MIGRATE: 6, HERD: 7, COURT: 8 };
+
+// Heredity. Every birth copies the parent's genes with small errors (p per gene, size sigma) and, rarely,
+// a single large tracked mutation (macro) whose spread through the population is followed until it is
+// lost or fixed. Sex recombines two genomes and supplies several times as many mutations.
+export const MUT = { clonal: { p: 0.14, sigma: 0.045, macro: 0.05 }, sexual: { p: 0.45, sigma: 0.06, macro: 0.2 } };
+export const FIX_FRAC = 0.95;      // share of a species that must carry a mutation for it to count as fixed
+export const SUB_MAX = 4;          // subspecies per species, the nominate one included
+export const SUB_FST = 0.25, SUB_D = 0.03;      // differentiation needed to name a subspecies
+export const SPLIT_FST = 0.45, SPLIT_D = 0.06;  // ... and for a subspecies to become a species
+const DNA_PER_BIRTH = 0.8;
+const newSub = (name, time) => ({ name, born: time, pop: 0, cx: 0, cy: 0, div: 0, fst: 0, gone: false });
 export const DEATHS = ['starvation', 'predators', 'old age', 'plague', 'temperature', 'salt or drought', 'toxins', 'ultraviolet', 'oxygen', 'wrong habitat', 'catastrophe'];
 const D_STARVE = 0, D_EATEN = 1, D_AGE = 2, D_DISEASE = 3, D_IMPACT = 10;
 
@@ -65,6 +76,8 @@ export class Sim {
     this._secAcc = 0; this._histAcc = 0; this._foodAcc = 0;
     this.nextEvent = 70; this.nextSpeciation = 90; this.lastStandEra = -1;
     this.uid = 1;
+    this.alleleSeq = 1; this.alleles = {};
+    this._tagAcc = 0; this._subAcc = 0;
 
     // agents, structure-of-arrays
     const A = MAXA;
@@ -90,6 +103,8 @@ export class Sim {
     this.amate = new Int16Array(A).fill(-1);
     this.aid = new Uint32Array(A);
     this.genes = new Float32Array(A * NG);
+    this.atag = new Uint32Array(A * NG);   // id of the tracked mutation carried at each gene, 0 = ancestral
+    this.asub = new Uint8Array(A);         // subspecies index within the species
     // derived per-agent stats
     this.dmass = new Float32Array(A); this.dm75 = new Float32Array(A); this.drad = new Float32Array(A);
     this.dspd = new Float32Array(A); this.dsense = new Float32Array(A); this.datk = new Float32Array(A);
@@ -126,6 +141,7 @@ export class Sim {
       base: base || null, mods: null, deaths: new Array(DEATHS.length).fill(0), births: 0, kills: 0,
       geneMean: new Array(NG).fill(0), hist: [], geomVersion: 0, mutBoost: 0, refuge: 0, peak: 0,
       variant: this.rng.int(100000),
+      subs: [newSub('', this.time)], arisen: 0, fixedN: 0, fixed: [], spread: [], segregating: 0, gen: 1,
     };
     sp.mods = aggregateMods(sp.traits);
     this.species.push(sp);
@@ -164,6 +180,7 @@ export class Sim {
     else return -1;
     const o = i * NG;
     if (src) for (let k = 0; k < NG; k++) this.genes[o + k] = src[srcOff + k];
+    this.atag.fill(0, o, o + NG); this.asub[i] = 0;
     this.asp[i] = spIdx;
     this.ax[i] = clamp(x, -HALF + 0.5, HALF - 0.5); this.ay[i] = clamp(y, -HALF + 0.5, HALF - 0.5);
     this.avx[i] = 0; this.avy[i] = 0;
@@ -436,6 +453,7 @@ export class Sim {
     const myPower = this.dpower[i] * (1 + m.pack * Math.min(this.akin[i], 5) * 0.12), myTough = this.dtough[i];
     let kin = 0, kin5 = 0, kx = 0, ky = 0, crowd = 0, near = 0, threat = -1, threatD = 1e9, prey = -1, preyScore = 1e9, mate = -1, mateD = 1e9;
     const sick = this.adis[i] > 0;
+    const mySub = this.asub[i], crossOK = sp.subs.length < 2 || rng.next() < 0.15;
 
     let cx0 = ((x - R + HALF) / HC) | 0, cx1 = ((x + R + HALF) / HC) | 0, cy0 = ((y - R + HALF) / HC) | 0, cy1 = ((y + R + HALF) / HC) | 0;
     if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 >= HG) cx1 = HG - 1; if (cy1 >= HG) cy1 = HG - 1;
@@ -447,7 +465,7 @@ export class Sim {
         if (d2 < 25) { crowd++; if (d2 < 6.25) near++; }
         if (this.asp[j] === spIdx) {
           kin++; kx += this.ax[j]; ky += this.ay[j]; if (d2 < 25) kin5++;
-          if (d2 < mateD) { mate = j; mateD = d2; }
+          if (d2 < mateD && (crossOK || this.asub[j] === mySub)) { mate = j; mateD = d2; }
           if (sick && d2 < 9 && this.adis[j] <= 0 && this.aimm[j] <= 0 && rng.next() < 0.3 * (1 - this.dimm[j])) this.adis[j] = 14;
           continue;
         }
@@ -534,8 +552,13 @@ export class Sim {
         return;
       }
     }
-    // autotrophs climb toward better light or minerals, then sit
     const auto = this.dphoto[i] + this.dchemo[i];
+    // courtship: a sexual animal that is ready to breed goes to its nearest partner
+    if (m.sexual && auto <= 0.25 && mate >= 0 && mateD > 4 && this.arep[i] <= 0 && hungry < 0.5 && this.aage[i] > 5 + 10 * g[o + gLONG]) {
+      this.setTarget(i, this.ax[mate], this.ay[mate], ST.COURT, m);
+      return;
+    }
+    // autotrophs climb toward better light or minerals, then sit
     if (auto > 0.25) {
       const gh = this.dphoto[i] * w.light[c] + this.dchemo[i] * w.minerals[c] - here * 2;
       const a = rng.next() * 6.283, r = 5 + rng.next() * 7;
@@ -635,6 +658,7 @@ export class Sim {
     else if (state === ST.RALLY) want = 0.85;
     else if (state === ST.MIGRATE) want = 0.6;
     else if (state === ST.HERD) want = 0.5;
+    else if (state === ST.COURT) want = 0.6;
     else if (state === ST.WANDER) want = 0.38;
 
     const c = w.cellAt(x, y);
@@ -686,7 +710,7 @@ export class Sim {
     let gain = 0;
     const still = 1 - 0.6 * Math.min(1, vfrac);
     if (this.dphoto[i] > 0.02) gain += this.dphoto[i] * w.light[c] * 4.6 * still / (1 + 0.45 * this.anear[i]);
-    if (this.dchemo[i] > 0.02) gain += this.dchemo[i] * w.minerals[c] * 7 * still / (1 + 0.3 * this.anear[i]);
+    if (this.dchemo[i] > 0.02) gain += this.dchemo[i] * w.minerals[c] * 9 * still / (1 + 0.3 * this.anear[i]);
     gain += m.regen * 0.35;
     let e = this.ae[i] + (gain - burn) * dt;
     if (e > this.dmaxE[i]) e = this.dmaxE[i];
@@ -717,33 +741,60 @@ export class Sim {
   }
 
   breed(i, sp, m, fec, c) {
-    const rng = this.rng, o = i * NG, g = this.genes, w = this.world;
+    const rng = this.rng, o = i * NG, g = this.genes, w = this.world, tags = this.atag;
     const twins = fec > 0.72 && rng.next() < 0.5;
     const invest = (0.22 + 0.3 * (1 - fec)) * this.dmaxE[i];
-    const mate = this.amate[i];
-    const sexual = sp.plan >= 2 && mate >= 0 && this.asp[mate] === sp.id;
+    const auto = this.dphoto[i] + this.dchemo[i] > 0.25;
+    // sex needs a partner within reach; drifting gametes give rooted bodies a longer one
+    let mate = this.amate[i], sexual = false;
+    if (m.sexual && mate >= 0 && this.asp[mate] === sp.id) {
+      const dx = this.ax[mate] - this.ax[i], dy = this.ay[mate] - this.ay[i], reach = auto ? 7 : 3.2;
+      sexual = dx * dx + dy * dy < reach * reach;
+    }
+    const mode = sexual ? MUT.sexual : MUT.clonal;
+    const boost = (sp.mutBoost > 0 ? 3 : 1) * (1 + w.climate.mut * 2);
+    const sigma = mode.sigma * boost, macroP = Math.min(0.6, mode.macro * boost);
     const tmp = this._tmp || (this._tmp = new Float32Array(NG));
-    const sigma = 0.055 * (sp.mutBoost > 0 ? 3 : 1) * (1 + w.climate.mut * 2);
+    const ttag = this._ttag || (this._ttag = new Uint32Array(NG));
     const count = twins ? 2 : 1;
     for (let k = 0; k < count; k++) {
       for (let q = 0; q < NG; q++) {
-        let v = sexual && rng.next() < 0.5 ? g[mate * NG + q] : g[o + q];
-        if (rng.next() < 0.3) v += rng.gauss() * sigma;
+        // recombination: each gene, and whatever mutation rides on it, comes from one parent or the other
+        const from = sexual && rng.next() < 0.5 ? mate * NG : o;
+        let v = g[from + q];
+        ttag[q] = tags[from + q];
+        if (rng.next() < mode.p) v += rng.gauss() * sigma;
         tmp[q] = v < 0 ? 0 : v > 1 ? 1 : v;
       }
-      tmp[gHUE] = clamp(g[o + gHUE] + rng.gauss() * 0.02, 0, 1);
-      const a = rng.next() * 6.283, far = this.dphoto[i] + this.dchemo[i] > 0.25 ? 4 + rng.next() * 8 : 0.9;
+      tmp[gHUE] = clamp(g[o + gHUE] + rng.gauss() * 0.02, 0, 1); ttag[gHUE] = 0;
+      // a rare large mutation, tracked from this one newborn until it is lost or fixed
+      let mutant = false;
+      if (rng.next() < macroP) {
+        let q = rng.int(NG - 1); if (q >= gHUE) q++;
+        const was = tmp[q], v = clamp(was + (rng.next() < 0.5 ? -1 : 1) * (0.1 + rng.next() * 0.14), 0, 1);
+        if (Math.abs(v - was) > 0.05) {
+          const id = this.alleleSeq++;
+          this.alleles[id] = { g: q, d: v - was, t: this.time, gen: this.agen[i] + 1, sp: sp.id, fx: [], hf: [] };
+          tmp[q] = v; ttag[q] = id; sp.arisen++; mutant = true;
+        }
+      }
+      const a = rng.next() * 6.283, far = auto ? 4 + rng.next() * 8 : 0.9;
       const child = this.addAgent(sp.id, this.ax[i] + Math.cos(a) * far, this.ay[i] + Math.sin(a) * far, tmp, 0, 0, this.agen[i] + 1);
       if (child < 0) break;
+      tags.set(ttag, child * NG); this.asub[child] = this.asub[i];
       this.ae[child] = Math.min(this.dmaxE[child], invest * (twins ? 0.62 : 1) * (m.brood ? 1.3 : 1));
       sp.births++; this.stats.births++;
-      if (sp.isPlayer) this.emit({ t: 'fx', k: 'birth', x: this.ax[child], y: this.ay[child], sp: sp.id });
+      // every birth is a draw from the lottery: the lineage's stock of variation grows with it
+      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + DNA_PER_BIRTH * m.dna * (sp.isPlayer ? 1 : 0.72));
+      if (sp.isPlayer) this.emit({ t: 'fx', k: mutant ? 'mutant' : sexual ? 'pair' : 'birth', x: this.ax[child], y: this.ay[child], sp: sp.id });
     }
     this.ae[i] -= invest * (twins ? 1.24 : 1) * 1.05;
     const metab = 0.6 + g[o + gMETAB] * 0.9;
     let cd = (5 + 9 * (1 - fec)) / (metab * m.repro) * (1 + g[o + gDIET]);
     if (w.era.land && w.land[c] && !m.amniote) cd *= 1.8;
+    if (m.sexual && !sexual) cd *= 1.5;   // no partner in reach: a slower clonal brood
     this.arep[i] = cd;
+    if (sexual) this.arep[mate] = Math.max(this.arep[mate], cd * 0.5);
   }
 
   strike(i, j) {
@@ -822,10 +873,10 @@ export class Sim {
       const s = this.asp[i];
       if (s < 0) continue;
       let arr = sums[s];
-      if (!arr) arr = sums[s] = new Float64Array(NG + 3);
+      if (!arr) arr = sums[s] = new Float64Array(NG + 4);
       const o = i * NG;
       for (let k = 0; k < NG; k++) arr[k] += this.genes[o + k];
-      arr[NG] += 1; arr[NG + 1] += this.ax[i]; arr[NG + 2] += this.ay[i];
+      arr[NG] += 1; arr[NG + 1] += this.ax[i]; arr[NG + 2] += this.ay[i]; arr[NG + 3] += this.agen[i];
     }
     for (const sp of sps) {
       if (sp.extinctAt >= 0) continue;
@@ -834,13 +885,13 @@ export class Sim {
       sp.pop = pop;
       if (pop > 0) {
         for (let k = 0; k < NG; k++) sp.geneMean[k] = arr[k] / pop;
-        sp.cx = arr[NG + 1] / pop; sp.cy = arr[NG + 2] / pop;
+        sp.cx = arr[NG + 1] / pop; sp.cy = arr[NG + 2] / pop; sp.gen = arr[NG + 3] / pop;
         if (pop > sp.peak) sp.peak = pop;
       }
       if (sp.mutBoost > 0) sp.mutBoost -= dt;
       if (sp.refuge > 0) sp.refuge -= dt;
       if (pop <= 0 && dt > 0) { this.extinct(sp); continue; }
-      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + dt * (0.55 + 0.02 * Math.min(pop, 80)) * sp.mods.dna * (sp.isPlayer ? 1 : 0.72));
+      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + dt * 0.7 * sp.mods.dna * (sp.isPlayer ? 1 : 0.72));
       if (!sp.isPlayer && sp.dna >= this.dnaCost(sp)) this.aiEvolve(sp);
     }
     if (this.over) return;
@@ -865,12 +916,23 @@ export class Sim {
       }
     }
 
+    this._tagAcc += dt;
+    if (this._tagAcc >= 2 || dt === 0) { this._tagAcc = 0; this.tallyAlleles(); }
+    this._subAcc += dt;
+    if (this._subAcc >= 5 || dt === 0) { this._subAcc = 0; this.updateSubspecies(dt > 0); }
+
     const aliveSp = this.aliveSpecies();
     if (this.time >= this.nextSpeciation && dt > 0) {
       this.nextSpeciation = this.time + this.rng.range(70, 120);
       if (aliveSp.length < MAX_SPECIES) {
-        const cands = aliveSp.filter(s => s.pop >= 34);
-        if (cands.length) this.speciate(this.rng.weighted(cands, s => s.pop * (s.isPlayer ? 0.35 : 1)));
+        // a subspecies that has already drifted apart is first in line to become a species
+        const subs = [];
+        for (const sp of aliveSp) sp.subs.forEach((sb, k) => { if (k > 0 && !sb.gone && sb.pop >= 8 && this.time - sb.born >= 30) subs.push({ sp, k, w: sb.pop * (0.02 + sb.div) * (sp.isPlayer ? 0.35 : 1) }); });
+        if (subs.length) { const pick = this.rng.weighted(subs, x => x.w); this.speciate(pick.sp, false, pick.k); }
+        else {
+          const cands = aliveSp.filter(s => s.pop >= 34);
+          if (cands.length) this.speciate(this.rng.weighted(cands, s => s.pop * (s.isPlayer ? 0.35 : 1)));
+        }
       }
     }
     // a world with nothing hunting in it does not stay that way for long
@@ -883,6 +945,164 @@ export class Sim {
     }
     const rivals = aliveSp.filter(s => !s.isPlayer).length;
     if (rivals < 2 && dt > 0 && this.rng.next() < 0.08) this.spawnMigrant(false);
+  }
+
+  // ── heredity bookkeeping ───────────────────────────────────────────────
+
+  // Count how far each tracked mutation has spread in each species. Most vanish with the first few
+  // carriers; a few climb, by luck or by selection, until every member carries them.
+  tallyAlleles() {
+    const counts = this.species.map(() => null), NGl = NG, tags = this.atag;
+    for (let i = 0; i < this.n; i++) {
+      const s = this.asp[i];
+      if (s < 0) continue;
+      const mp = counts[s] || (counts[s] = new Map());
+      for (let o = i * NGl, e = o + NGl; o < e; o++) { const t = tags[o]; if (t) mp.set(t, (mp.get(t) || 0) + 1); }
+    }
+    const seen = new Set();
+    for (const sp of this.species) {
+      if (sp.extinctAt >= 0) continue;
+      const mp = counts[sp.id];
+      sp.spread.length = 0; sp.segregating = 0;
+      if (!mp || sp.pop <= 0) continue;
+      const settled = this.time - sp.born > 8 && this.eraTime > 8;   // founders arrive with their mutations already common
+      for (const [id, n] of mp) {
+        seen.add(id);
+        const a = this.alleles[id];
+        if (!a || a.fx.includes(sp.id)) continue;
+        const f = n / sp.pop;
+        if (f >= FIX_FRAC && sp.pop >= 6) {
+          a.fx.push(sp.id);
+          if (!settled) continue;
+          const rec = { g: a.g, d: Math.round(a.d * 1000) / 1000, at: this.time, took: this.time - a.t, gens: Math.max(1, Math.round(sp.gen - a.gen)), pop: sp.pop };
+          sp.fixedN++; sp.fixed.push(rec); if (sp.fixed.length > 6) sp.fixed.shift();
+          if (sp.isPlayer) this.emit({ t: 'fixed', ...rec });
+        } else {
+          sp.segregating++;
+          if (n >= 2) sp.spread.push({ id, g: a.g, d: a.d, f });
+          // the halfway mark: more likely than not to go all the way now
+          if (f >= 0.5 && sp.pop >= 8 && !a.hf.includes(sp.id)) {
+            a.hf.push(sp.id);
+            if (settled && sp.isPlayer) this.emit({ t: 'sweep', g: a.g, d: a.d, f });
+          }
+        }
+      }
+      sp.spread.sort((x, y) => y.f - x.f);
+      if (sp.spread.length > 5) sp.spread.length = 5;
+    }
+    for (const id in this.alleles) if (!seen.has(+id)) delete this.alleles[id];
+  }
+
+  // How different two groups are: mean gene gap, and the share of all variation that lies between
+  // rather than within them (an FST-style index; 0 = one mixed population, 1 = nothing in common).
+  divergence(A, B) {
+    const g = this.genes;
+    let gap = 0, vb = 0, vw = 0;
+    for (let k = 0; k < NG; k++) {
+      if (k === gHUE) continue;
+      let sa = 0, qa = 0, sb = 0, qb = 0;
+      for (const i of A) { const v = g[i * NG + k]; sa += v; qa += v * v; }
+      for (const i of B) { const v = g[i * NG + k]; sb += v; qb += v * v; }
+      const ma = sa / A.length, mb = sb / B.length, d = ma - mb;
+      gap += Math.abs(d); vb += d * d / 4;
+      vw += (Math.max(0, qa / A.length - ma * ma) + Math.max(0, qb / B.length - mb * mb)) / 2;
+    }
+    return { d: gap / (NG - 1), fst: vb + vw > 0 ? vb / (vb + vw) : 0 };
+  }
+
+  // Subspecies: populations of one species that live apart and have begun to differ. They can still
+  // interbreed. Given time they either blend back or drift far enough to become species of their own.
+  updateSubspecies(live) {
+    const rng = this.rng, groups = this.species.map(() => null);
+    for (let i = 0; i < this.n; i++) {
+      const s = this.asp[i];
+      if (s < 0) continue;
+      const gs = groups[s] || (groups[s] = []);
+      const k = this.asub[i];
+      (gs[k] || (gs[k] = [])).push(i);
+    }
+    let nSpecies = this.aliveSpecies().length;
+    for (const sp of this.species) {
+      if (sp.extinctAt >= 0) continue;
+      const gs = groups[sp.id] || [];
+      const subs = sp.subs;
+      for (let k = 0; k < subs.length; k++) {
+        const sb = subs[k], mem = gs[k] || [];
+        sb.pop = mem.length;
+        if (mem.length) { let x = 0, y = 0; for (const i of mem) { x += this.ax[i]; y += this.ay[i]; } sb.cx = x / mem.length; sb.cy = y / mem.length; }
+        else if (k > 0 && !sb.gone) {
+          sb.gone = true;
+          if (live && sp.isPlayer) this.emit({ t: 'toast', kind: 'warn', title: 'A subspecies is lost', text: `${sp.genus} ${sp.epithet} ${sb.name} has died out.`, spName: true });
+        }
+      }
+      // if the original stock dies, the largest subspecies simply is the species
+      if (!(gs[0] && gs[0].length)) {
+        let best = -1;
+        for (let k = 1; k < subs.length; k++) if (!subs[k].gone && (best < 0 || subs[k].pop > subs[best].pop)) best = k;
+        if (best > 0) { for (const i of gs[best]) this.asub[i] = 0; gs[0] = gs[best]; gs[best] = []; subs[0].pop = subs[best].pop; subs[0].cx = subs[best].cx; subs[0].cy = subs[best].cy; subs[best].gone = true; subs[best].pop = 0; }
+      }
+      if (!live) continue;
+      const base = gs[0] || [];
+      for (let k = 1; k < subs.length; k++) {
+        const sb = subs[k], mem = gs[k] || [];
+        if (sb.gone || mem.length < 3 || base.length < 3) continue;
+        const dv = this.divergence(base, mem);
+        sb.div = dv.d; sb.fst = dv.fst;
+        const age = this.time - sb.born;
+        if (age >= 40 && mem.length >= 8 && dv.d >= SPLIT_D && dv.fst >= SPLIT_FST && nSpecies < MAX_SPECIES && sp.pop - mem.length >= 8) {
+          if (this.speciate(sp, false, k)) nSpecies++;
+        } else if (age >= 30 && (dv.d < SUB_D * 0.5 || dv.fst < SUB_FST * 0.35)) {
+          for (const i of mem) this.asub[i] = 0;
+          sb.gone = true; sb.pop = 0;
+          if (sp.isPlayer) this.emit({ t: 'toast', kind: 'info', title: 'A subspecies blends back', text: `${sp.genus} ${sp.epithet} ${sb.name} mixed with the main stock again.`, spName: true });
+        }
+      }
+      // a new one: two clusters of the main stock that live apart and already differ
+      let slot = subs.findIndex((sb, k) => k > 0 && sb.gone);
+      if (slot < 0 && subs.length < SUB_MAX) slot = subs.length;
+      if (slot < 0 || base.length < 22 || this.time - sp.born < 20 || this.eraTime < 25) continue;
+      const split = this.twoClusters(base);
+      if (!split) continue;
+      const dv = this.divergence(split.a, split.b);
+      if (dv.fst < SUB_FST || dv.d < SUB_D) continue;
+      const used = subs.filter(sb => !sb.gone).map(sb => sb.name).concat(sp.epithet);
+      const dx = split.bx - split.ax, dy = split.by - split.ay;
+      let name = Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? 'borealis' : 'australis') : (dx > 0 ? 'orientalis' : 'occidentalis');
+      if (used.includes(name)) name = makeEpithet(rng, used);
+      const sb = newSub(name, this.time);
+      sb.pop = split.b.length; sb.cx = split.bx; sb.cy = split.by; sb.div = dv.d; sb.fst = dv.fst;
+      subs[slot] = sb;
+      for (const i of split.b) this.asub[i] = slot;
+      subs[0].pop = split.a.length;
+      this.emit({ t: 'subspecies', sp: sp.id, k: slot, x: sb.cx, y: sb.cy });
+    }
+  }
+
+  // Split a list of agents into two spatial clusters; null unless they are clearly separate.
+  twoClusters(mem) {
+    let cx = 0, cy = 0;
+    for (const i of mem) { cx += this.ax[i]; cy += this.ay[i]; }
+    cx /= mem.length; cy /= mem.length;
+    const far = (px, py) => { let b = mem[0], bd = -1; for (const i of mem) { const d = (this.ax[i] - px) ** 2 + (this.ay[i] - py) ** 2; if (d > bd) { bd = d; b = i; } } return b; };
+    const s1 = far(cx, cy), s2 = far(this.ax[s1], this.ay[s1]);
+    let ax = this.ax[s1], ay = this.ay[s1], bx = this.ax[s2], by = this.ay[s2], a = [], b = [];
+    for (let it = 0; it < 5; it++) {
+      a = []; b = [];
+      for (const i of mem) ((this.ax[i] - ax) ** 2 + (this.ay[i] - ay) ** 2 <= (this.ax[i] - bx) ** 2 + (this.ay[i] - by) ** 2 ? a : b).push(i);
+      if (!a.length || !b.length) return null;
+      ax = 0; ay = 0; bx = 0; by = 0;
+      for (const i of a) { ax += this.ax[i]; ay += this.ay[i]; } ax /= a.length; ay /= a.length;
+      for (const i of b) { bx += this.ax[i]; by += this.ay[i]; } bx /= b.length; by /= b.length;
+    }
+    if (b.length > a.length) { [a, b] = [b, a]; [ax, bx] = [bx, ax]; [ay, by] = [by, ay]; }
+    if (b.length < Math.max(6, mem.length * 0.15)) return null;
+    let ra = 0, rb = 0;
+    for (const i of a) ra += (this.ax[i] - ax) ** 2 + (this.ay[i] - ay) ** 2;
+    for (const i of b) rb += (this.ax[i] - bx) ** 2 + (this.ay[i] - by) ** 2;
+    ra = Math.sqrt(ra / a.length); rb = Math.sqrt(rb / b.length);
+    const sep = Math.hypot(ax - bx, ay - by);
+    if (sep < 18 || sep < 1.25 * (ra + rb)) return null;
+    return { a, b, ax, ay, bx, by, sep };
   }
 
   extinct(sp) {
@@ -912,7 +1132,7 @@ export class Sim {
     // rivals favour real innovations, and fix what is killing them
     let envDeaths = 0, all = 0;
     for (let k = 0; k < sp.deaths.length; k++) { all += sp.deaths[k]; if (k >= 4 && k <= 9) envDeaths += sp.deaths[k]; }
-    const card = this.rng.weighted(cards, c => c.type === 'trait' ? 4 : c.id === 'adapt' ? (envDeaths > all * 0.3 ? 8 : 1) : c.id === 'steal' ? 2 : 1.4);
+    const card = this.rng.weighted(cards, c => c.id === 'sex' ? 9 : c.type === 'trait' ? 4 : c.id === 'adapt' ? (envDeaths > all * 0.3 ? 8 : 1) : c.id === 'steal' ? 2 : 1.4);
     this.applyCard(sp, card);
     if (card.type === 'trait') this.emit({ t: 'rivalTrait', sp: sp.id, name: card.name });
   }
@@ -935,6 +1155,7 @@ export class Sim {
       for (let k = 0; k < 12 && members.length; k++) {
         const p = rng.pick(members);
         const ch = this.addAgent(sp.id, this.ax[p] + rng.range(-1.5, 1.5), this.ay[p] + rng.range(-1.5, 1.5), this.genes, p * NG, 0.6, this.agen[p] + 1);
+        if (ch >= 0) { this.atag.copyWithin(ch * NG, p * NG, p * NG + NG); this.asub[ch] = this.asub[p]; }
         if (ch >= 0 && sp.isPlayer) this.emit({ t: 'fx', k: 'birth', x: this.ax[ch], y: this.ay[ch], sp: sp.id });
       }
     } else if (card.id === 'mutagen') sp.mutBoost = 100;
@@ -992,18 +1213,22 @@ export class Sim {
 
   setBeacon(x, y, mode) { this.beacon = { x, y, mode, ttl: mode === 1 ? 5 : 9, r: mode === 1 ? 16 : 42 }; }
 
-  speciate(parent, predator = false) {
+  // A daughter species buds off: either a whole subspecies that has drifted far enough (fromSub), or
+  // failing that a neighbourhood of the parent population.
+  speciate(parent, predator = false, fromSub = 0) {
     const rng = this.rng;
-    const members = [];
-    for (let i = 0; i < this.n; i++) if (this.asp[i] === parent.id) members.push(i);
-    if (members.length < 20) return null;
+    let members = [];
+    for (let i = 0; i < this.n; i++) if (this.asp[i] === parent.id && (!fromSub || this.asub[i] === fromSub)) members.push(i);
+    const sub = fromSub ? parent.subs[fromSub] : null;
+    if (members.length < (sub ? 4 : 20)) return null;
     const seed = rng.pick(members);
-    const sx = this.ax[seed], sy = this.ay[seed];
+    let sx = this.ax[seed], sy = this.ay[seed];
+    if (sub) { sx = sub.cx; sy = sub.cy; }
     members.sort((a, b) => ((this.ax[a] - sx) ** 2 + (this.ay[a] - sy) ** 2) - ((this.ax[b] - sx) ** 2 + (this.ay[b] - sy) ** 2));
-    const take = predator ? Math.min(12, Math.floor(members.length * 0.2)) : Math.min(42, Math.max(10, Math.floor(members.length * (parent.isPlayer ? 0.25 : 0.35))));
+    const take = sub ? members.length : predator ? Math.min(12, Math.floor(members.length * 0.2)) : Math.min(42, Math.max(10, Math.floor(members.length * (parent.isPlayer ? 0.25 : 0.35))));
     const sibs = this.species.filter(s => s.genus === parent.genus).map(s => s.epithet);
     const sp = this.createSpecies({
-      genus: parent.genus, epithet: makeEpithet(rng, sibs), hue: (parent.hue + (rng.chance(0.5) ? 1 : -1) * rng.range(0.1, 0.28) + 1) % 1,
+      genus: parent.genus, epithet: sub && !sibs.includes(sub.name) ? sub.name : makeEpithet(rng, sibs), hue: (parent.hue + (rng.chance(0.5) ? 1 : -1) * rng.range(0.1, 0.28) + 1) % 1,
       traits: parent.traits, plan: parent.plan, parent: parent.id, lineage: parent.lineage,
     });
     sp.cards = parent.cards; sp.dna = rng.range(0, 20);
@@ -1013,16 +1238,17 @@ export class Sim {
     const shifts = [];
     const shiftable = [gSIZE, gSPEED, gDIET, gAGGRO, gARMOR, gWEAPON, gFEC, gSOC, gMETAB, gSENSE, gTHERMO, gHAB];
     if (predator) shifts.push([gDIET, 0.55], [gAGGRO, 0.4], [gWEAPON, 0.3], [gSIZE, 0.18], [gSPEED, 0.15], [gSENSE, 0.15], [gPHOTO, -0.5], [gCHEMO, -0.5], [gFEC, -0.15]);
-    else for (let k = 0; k < 3; k++) shifts.push([rng.pick(shiftable), rng.range(0.12, 0.25) * (rng.chance(0.5) ? 1 : -1)]);
+    else for (let k = 0; k < (sub ? 1 : 3); k++) shifts.push([rng.pick(shiftable), rng.range(0.12, 0.25) * (rng.chance(0.5) ? 1 : -1)]);
     for (let q = 0; q < take; q++) {
       const i = members[q];
       parent.pop--; sp.pop++;
-      this.asp[i] = sp.id;
+      this.asp[i] = sp.id; this.asub[i] = 0;
       for (const [k, d] of shifts) this.genes[i * NG + k] = clamp(this.genes[i * NG + k] + d, 0, 1);
       this.derive(i);
       this.astate[i] = ST.IDLE; this.atgt[i] = -1;
     }
-    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, predator });
+    if (sub) { sub.gone = true; sub.pop = 0; }
+    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, predator, fromSub: sub ? sub.name : '' });
     return sp;
   }
 
@@ -1036,6 +1262,7 @@ export class Sim {
     for (let k = 0; k < Math.min(plan, 4); k++) traits.push(KEYSTONES[k].id);
     if (plan === 2 && traits.length > 2) traits.length = 2;
     if (era < 2) traits.push(...arch.traits);
+    if (plan >= 2 || (era === 1 && rng.chance(0.5))) traits.push('sex');
     const sp = this.createSpecies({ genus: makeGenus(rng), epithet: makeEpithet(rng), hue: rng.next(), traits, plan });
     const target = Math.max(2, Math.round(this.player ? this.player.traits.length * rng.range(0.6, 1.0) : 3));
     for (let k = sp.traits.length; k < target; k++) {
@@ -1070,7 +1297,7 @@ export class Sim {
       const s = this.asp[i];
       if (s < 0) continue;
       const pool = pools.get(s);
-      if (pool.length < 50) pool.push(this.genes.slice(i * NG, i * NG + NG));
+      if (pool.length < 50) { const gnm = this.genes.slice(i * NG, i * NG + NG); gnm.tags = this.atag.slice(i * NG, i * NG + NG); gnm.gen = this.agen[i]; pool.push(gnm); }
     }
     const pops = survivors.map(sp => sp.pop);
     // clear the board
@@ -1084,8 +1311,10 @@ export class Sim {
     for (const sp of survivors) {
       sp.pop = 0;
       const gets = sp.isPlayer || from < 2 || (sp.plan >= from && rng.chance(0.6));
+      if (from === 1 && !sp.traits.includes('sex')) sp.traits.push('sex');   // no animal body plan without it
       if (gets) this.addTrait(sp, key);
       else sp.mods = aggregateMods(sp.traits);
+      sp.subs = [newSub('', this.time)]; sp.spread.length = 0;
       sp.hist.length = 0; sp.deaths.fill(0);
     }
     const total = pops.reduce((a, p) => a + Math.sqrt(p), 0) || 1;
@@ -1101,14 +1330,15 @@ export class Sim {
       homes.push(home);
       const tmp = new Float32Array(NG);
       for (let k = 0; k < count; k++) {
-        tmp.set(rng.pick(pool));
+        const src = rng.pick(pool);
+        tmp.set(src);
         const a = rng.range(0, 6.283), r = Math.sqrt(rng.next()) * 8;
         let x = home.x + Math.cos(a) * r, y = home.y + Math.sin(a) * r;
         let c = this.world.cellAt(x, y);
         if (this.world.land[c] && !sp.mods.landOK && !sp.mods.flight) { x = home.x; y = home.y; c = home.c; }
         this.adaptGenome(tmp, c, 0.75, sp.mods);
-        const i = this.addAgent(sp.id, x, y, tmp, 0, rng.range(0.55, 0.8), 1);
-        if (i >= 0) this.aage[i] = rng.range(0, 15);
+        const i = this.addAgent(sp.id, x, y, tmp, 0, rng.range(0.55, 0.8), src.gen + 1);
+        if (i >= 0) { this.aage[i] = rng.range(0, 15); this.atag.set(src.tags, i * NG); }
       }
     });
     for (let k = 0; k < 300; k++) this.spawnPlant();
@@ -1137,15 +1367,17 @@ export class Sim {
     const col = (arr, f = r2) => idx.map(i => f(arr[i]));
     const genes = [];
     for (const i of idx) for (let k = 0; k < NG; k++) genes.push(r3(this.genes[i * NG + k]));
+    const tags = [];
+    for (const i of idx) for (let k = 0; k < NG; k++) tags.push(this.atag[i * NG + k]);
     const food = [];
     for (let f = 0; f < this.fn; f++) if (this.falive[f]) food.push(r2(this.fx[f]), r2(this.fy[f]), this.ftype[f], r2(this.fval[f]), r2(this.fttl[f]));
     return {
-      v: 1, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s, playerIdx: this.playerIdx,
+      v: 2, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s, playerIdx: this.playerIdx,
       over: this.over, won: this.won, stats: this.stats, nextEvent: this.nextEvent, nextSpeciation: this.nextSpeciation,
       lastStandEra: this.lastStandEra, lastEvent: this.lastEvent, pending: this.pending, draft: this.draft, uid: this.uid,
       species: this.species.map(s => ({ ...s, mods: undefined })),
       world: this.world.dynamicState(),
-      a: { sp: col(this.asp, v => v), x: col(this.ax), y: col(this.ay), h: col(this.ah), e: col(this.ae), age: col(this.aage), gen: col(this.agen, v => v), dis: col(this.adis), imm: col(this.aimm), genes },
+      a: { sp: col(this.asp, v => v), x: col(this.ax), y: col(this.ay), h: col(this.ah), e: col(this.ae), age: col(this.aage), gen: col(this.agen, v => v), dis: col(this.adis), imm: col(this.aimm), sub: col(this.asub, v => v), genes, tags },
       food,
     };
   }
@@ -1156,12 +1388,20 @@ export class Sim {
     sim.over = d.over; sim.won = d.won; sim.stats = d.stats; sim.nextEvent = d.nextEvent; sim.nextSpeciation = d.nextSpeciation;
     sim.lastEvent = d.lastEvent; sim.lastStandEra = d.lastStandEra ?? -1; sim.pending = d.pending || []; sim.draft = d.draft || null; sim.uid = d.uid || 1;
     sim.world.restoreDynamic(d.world || {});
-    sim.species = d.species.map(s => ({ ...s, mods: aggregateMods(s.traits), pop: 0 }));
+    sim.alleles = d.alleles || {}; sim.alleleSeq = d.alleleSeq || 1;
+    sim.species = d.species.map(s => {
+      const sp = { subs: [newSub('', s.born || 0)], arisen: 0, fixedN: 0, fixed: [], spread: [], segregating: 0, gen: 1, ...s, pop: 0 };
+      if (!(d.v >= 2) && sp.plan >= 2 && !sp.traits.includes('sex')) sp.traits = sp.traits.concat('sex');   // saves from before sex was a trait
+      sp.mods = aggregateMods(sp.traits);
+      return sp;
+    });
     const a = d.a, tmp = new Float32Array(NG);
     for (let q = 0; q < a.sp.length; q++) {
       for (let k = 0; k < NG; k++) tmp[k] = a.genes[q * NG + k];
       const i = sim.addAgent(a.sp[q], a.x[q], a.y[q], tmp, 0, 0.5, a.gen[q]);
       if (i < 0) break;
+      if (a.tags) for (let k = 0; k < NG; k++) sim.atag[i * NG + k] = a.tags[q * NG + k];
+      if (a.sub) sim.asub[i] = a.sub[q];
       sim.ah[i] = a.h[q]; sim.ae[i] = a.e[q]; sim.aage[i] = a.age[q]; sim.adis[i] = a.dis[q]; sim.aimm[i] = a.imm[q];
     }
     for (let q = 0; q < d.food.length; q += 5) sim.addFood(d.food[q], d.food[q + 1], d.food[q + 2], d.food[q + 3], d.food[q + 4]);

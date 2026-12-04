@@ -2,9 +2,9 @@
 
 import { GENES, GI, geneLabel } from './sim/genes.js';
 import { TRAIT_BY_ID } from './sim/traits.js';
-import { ARCHETYPES, DEATHS, ST } from './sim/sim.js';
+import { ARCHETYPES, DEATHS, ST, SPLIT_D } from './sim/sim.js';
 import { ERAS } from './sim/world.js';
-import { LENSES, speciesCss } from './render/view.js';
+import { LENSES, speciesCss, subCss } from './render/view.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -27,7 +27,18 @@ const GLYPH = {
   tactic: '<path d="M13 3 5 13.500h6L10 21l8-10.500h-6L13 3Z"/>',
 };
 const glyph = cat => `<svg class="card-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GLYPH[cat] || GLYPH.body}</svg>`;
-const STATE_NAME = { [ST.IDLE]: 'resting', [ST.WANDER]: 'wandering', [ST.FORAGE]: 'feeding', [ST.HUNT]: 'hunting', [ST.FLEE]: 'fleeing', [ST.RALLY]: 'answering your call', [ST.MIGRATE]: 'seeking better ground', [ST.HERD]: 'rejoining the group' };
+const STATE_NAME = { [ST.IDLE]: 'resting', [ST.WANDER]: 'wandering', [ST.FORAGE]: 'feeding', [ST.HUNT]: 'hunting', [ST.FLEE]: 'fleeing', [ST.RALLY]: 'answering your call', [ST.MIGRATE]: 'seeking better ground', [ST.HERD]: 'rejoining the group', [ST.COURT]: 'seeking a mate' };
+
+const LOSS = { sense: 'Duller senses', armor: 'Thinner hide', weapon: 'Blunter weapons', toxRes: 'Toxin sensitive', uvRes: 'Paler pigment', longevity: 'Short lived', camo: 'Conspicuous', immune: 'Weaker immunity', photo: 'Fading chloroplasts', chemo: 'Weaker rock eating', brain: 'Simpler reflexes' };
+// A tracked mutation in words: which gene it moved, which way, how far.
+export function mutName(g, d, land) {
+  const gn = GENES[g];
+  let name = d > 0 ? gn.up : gn.down;
+  if (gn.k === 'habitat' && land) name = d > 0 ? 'Landward' : 'Seaward';
+  if (!name) name = d < 0 && LOSS[gn.k] ? LOSS[gn.k] : (d > 0 ? 'More ' : 'Less ') + gn.n.toLowerCase();
+  return name;
+}
+export const mutAmt = d => (d > 0 ? '+' : '−') + Math.round(Math.abs(d) * 100) + '%';
 
 export class UI {
   constructor(game) {
@@ -116,7 +127,7 @@ export class UI {
       $('plName').textContent = pl.genus + ' ' + pl.epithet;
       let gen = 0, n = 0;
       for (let i = 0; i < sim.n; i++) if (sim.asp[i] === pl.id) { gen += sim.agen[i]; n++; }
-      $('plStat').textContent = `${pl.pop} alive · generation ${n ? Math.round(gen / n) : 0}`;
+      $('plStat').textContent = `${pl.pop} alive · generation ${n ? Math.round(gen / n) : 0} · ${pl.mods.sexual ? 'sexual' : 'clonal'}`;
       $('plCause').innerHTML = this.causeLine(pl, sim, true);
       const cost = sim.dnaCost(pl), frac = Math.min(1, pl.dna / cost);
       $('dnaRing').style.strokeDashoffset = (175.9 * (1 - frac)).toFixed(1);
@@ -183,8 +194,12 @@ export class UI {
     let state = STATE_NAME[sim.astate[i]] || '';
     if (sim.adis[i] > 0) state += ', sick';
     if (sim.astress[i] > sim.dup[i] * 0.3) state += ', suffering from ' + (sim.akind[i] === 9 && !sim.world.era.land ? 'wrong depth' : DEATHS[sim.akind[i]]);
-    el.innerHTML = `<div class="inspect-head"><em style="color:${speciesCss(sp)}">${esc(sp.genus)} ${esc(sp.epithet)}</em><span class="inspect-meta">gen ${sim.agen[i]}</span></div>
+    const sb = sp.subs[sim.asub[i]], subName = sb && sb.name && !sb.gone ? ' ' + sb.name : '';
+    let carried = 0;
+    for (let k = 0; k < GENES.length; k++) if (sim.atag[i * GENES.length + k]) carried++;
+    el.innerHTML = `<div class="inspect-head"><em style="color:${subCss(sp, sim.asub[i])}">${esc(sp.genus)} ${esc(sp.epithet)}${esc(subName)}</em><span class="inspect-meta">gen ${sim.agen[i]}</span></div>
       <div class="inspect-meta">${sp.isPlayer ? 'One of yours' : sp.lineage === sim.player.lineage ? 'Kin of yours' : 'Rival'} · ${state}</div>
+      <div class="inspect-meta">${sp.mods.sexual ? 'Born of two parents' : 'A clone of its parent'}${carried ? ` · carries ${carried} tracked ${carried === 1 ? 'mutation' : 'mutations'}` : ''}</div>
       <div class="meter" title="Energy"><i style="width:${Math.round(e * 100)}%;background:${e < 0.25 ? 'var(--coral)' : 'var(--glow)'}"></i></div>
       <div class="gene-rows">${rows}</div>`;
   }
@@ -224,11 +239,11 @@ export class UI {
       el.className = 'card r' + Math.min(3, c.rarity) + (key ? ' keystone' : '') + (c.locked ? ' locked' : '');
       const chips = (c.chips || []).map(ch => `<li class="${ch.good ? '' : 'cost'}">${esc(ch.text)}</li>`).join('');
       let note = '';
-      if (key) note = c.locked ? `Gather ${c.need - c.have} more ${c.need - c.have === 1 ? 'trait' : 'traits'} from this era first.` : 'Carries all life into the next age. The world will change.';
+      if (key) note = c.needsSex ? 'An animal body is built by an embryo. Your lineage needs sexual reproduction first.' : c.locked ? `Gather ${c.need - c.have} more ${c.need - c.have === 1 ? 'trait' : 'traits'} from this era first.` : 'Carries all life into the next age. The world will change.';
       el.innerHTML = `<div class="card-main"><span class="card-cat">${glyph(c.cat)}${CAT_NAME[c.cat] || ''}</span>
         <h3>${esc(c.name)}</h3><p>${esc(c.desc)}</p>${note ? `<p style="color:var(--amber)">${note}</p>` : ''}
         <ul class="chips">${chips}</ul></div>
-        <button class="take" type="button" ${c.locked ? 'disabled' : ''}>${c.locked ? `${c.have} / ${c.need}` : key ? 'Cross' : 'Take'}</button>`;
+        <button class="take" type="button" ${c.locked ? 'disabled' : ''}>${c.needsSex ? 'Needs sex' : c.locked ? `${c.have} / ${c.need}` : key ? 'Cross' : 'Take'}</button>`;
       if (!c.locked) el.querySelector('.take').onclick = () => this.g.pick(c);
       box.appendChild(el);
     }
@@ -281,12 +296,37 @@ export class UI {
           return `<span>${esc(lab.lo)}</span><div class="meter" title="${esc(gn.n)}"><i style="width:${Math.round(v * 100)}%"></i></div><span>${esc(lab.hi)}</span>`;
         }).join('');
         body.innerHTML = `<div class="sp-causes">${this.causeLine(sp, sim, false)} · ${fmt(sp.births)} born · ${fmt(sp.kills)} kills</div>
-          <div class="sp-traits">${traits || '<span>No traits yet</span>'}</div><div class="sp-genes">${genes}</div>`;
+          <div class="sp-traits">${traits || '<span>No traits yet</span>'}</div>${this.heredity(sp, sim, land)}<div class="sp-genes">${genes}</div>`;
         el.appendChild(body);
       }
       el.querySelector('.sp-head').onclick = () => { if (isDead) return; if (this.openSp.has(sp.id)) this.openSp.delete(sp.id); else this.openSp.add(sp.id); this.renderLife(true); if (sp.cx !== undefined) this.g.view.focus(sp.cx, sp.cy); };
       box.appendChild(el);
     }
+  }
+
+  // Reproduction, tracked mutations and subspecies for one species in the census.
+  heredity(sp, sim, land) {
+    const lost = Math.max(0, sp.arisen - sp.fixedN - sp.segregating);
+    let h = `<div class="sp-her"><h4>${sp.mods.sexual ? 'Sexual reproduction' : 'Clonal reproduction'}</h4>
+      <p>${sp.mods.sexual ? 'Two parents, genes reshuffled in every child, mutations four times as often.' : 'Each child is a near copy of one parent. Change comes slowly, one lineage at a time.'}</p>
+      <p class="sp-count"><b>${fmt(sp.arisen)}</b> mutations arose · <b>${fmt(lost)}</b> lost · <b>${sp.segregating}</b> spreading · <b>${sp.fixedN}</b> fixed</p>`;
+    if (sp.spread.length) {
+      h += '<div class="sp-mut">' + sp.spread.map(a => `<span>${esc(mutName(a.g, a.d, land))} <small>${mutAmt(a.d)}</small></span><div class="meter"><i style="width:${Math.round(a.f * 100)}%"></i></div><span>${Math.round(a.f * 100)}%</span>`).join('') + '</div>';
+    }
+    if (sp.fixed.length) {
+      h += '<p class="sp-fixed">Fixed: ' + sp.fixed.slice(-4).reverse().map(f => `${esc(mutName(f.g, f.d, land))} <small>${mutAmt(f.d)}, ${f.gens} gen</small>`).join(' · ') + '</p>';
+    }
+    const subs = sp.subs.map((sb, k) => ({ sb, k })).filter(x => x.k > 0 && !x.sb.gone);
+    if (subs.length) {
+      h += '<h4>Subspecies</h4><div class="sp-subs">';
+      h += `<span><i class="sp-dot" style="background:${subCss(sp, 0)}"></i><em>${esc(sp.epithet)} ${esc(sp.epithet)}</em></span><span>${sp.subs[0].pop}</span><span>original stock</span>`;
+      for (const { sb, k } of subs) {
+        const pct = Math.min(100, Math.round(100 * sb.div / SPLIT_D));
+        h += `<span><i class="sp-dot" style="background:${subCss(sp, k)}"></i><em>${esc(sp.epithet)} ${esc(sb.name)}</em></span><span>${sb.pop}</span><div class="meter" title="Divergence from the original stock"><i style="width:${pct}%;background:var(--amber)"></i></div>`;
+      }
+      h += '</div><p class="sp-count">The bar shows how far each has drifted toward becoming a species of its own.</p>';
+    }
+    return h + '</div>';
   }
 
   // ── menu ───────────────────────────────────────────────────────────────
