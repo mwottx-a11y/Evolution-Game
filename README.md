@@ -71,9 +71,10 @@ Numbers live in `MUT`, `FIX_FRAC`, `SUB_*` and `SPLIT_*` at the top of `src/sim/
   generations. A generation here is roughly half a minute, so most fixations you see are either strongly
   selected or follow a population crash. Expect one every several minutes, not every few seconds.
 - **The mutation-rate gap is real but compressed.** DNA microbes make about 0.003 mutations per genome per
-  replication ([Drake's rule](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=106788)); vertebrates
-  run [roughly 100× higher per generation](https://pmc.ncbi.nlm.nih.gov/articles/PMC2910838), and a human
-  child carries dozens of new mutations. The game uses 4×, because 100× would turn the simulation to noise.
+  replication ([Drake's rule](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=106788)). Per base
+  pair, vertebrates run [roughly 100× higher per generation](https://pmc.ncbi.nlm.nih.gov/articles/PMC2910838)
+  than prokaryotes, and with far larger genomes a human child carries dozens of new mutations. The game
+  uses 4×, because the real gap would turn the simulation to noise.
 - **A caveat on cause.** In nature sex does not itself raise the mutation rate; bigger genomes and more
   germline cell divisions do. What sex contributes is recombination, which lets good mutations from
   different parents combine and shed bad ones
