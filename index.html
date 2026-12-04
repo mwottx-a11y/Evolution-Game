@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clade</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05121a">
+<meta name="description" content="Guide a lineage from a single cell to thinking beasts in a living, evolving world.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="stage" aria-label="The living world"></canvas>
+
+<div id="hud" class="hud" hidden>
+  <header class="top">
+    <button class="era" id="eraBtn" type="button" aria-label="Open species list">
+      <span class="era-name" id="eraName">Primordial Soup</span>
+      <span class="era-clock"><span id="clock">3,800</span> million years ago <i id="season" class="season"></i></span>
+    </button>
+    <div class="top-right">
+      <button class="chip-btn" id="speedBtn" type="button" aria-label="Change speed">1&times;</button>
+      <button class="chip-btn" id="menuBtn" type="button" aria-label="Menu">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+  <button class="census" id="census" type="button" aria-label="Open species list">
+    <span class="census-bar" id="censusBar"></span>
+    <span class="census-line"><em id="plName">&nbsp;</em><span id="plStat"></span></span>
+    <span class="census-cause" id="plCause"></span>
+  </button>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <div class="legend" id="legend" hidden>
+    <span class="legend-name" id="legendName"></span>
+    <span class="legend-bar"><i id="legendRamp"></i><b id="legendMark"></b></span>
+    <span class="legend-ends"><span id="legendLo"></span><span id="legendNote"></span><span id="legendHi"></span></span>
+  </div>
+
+  <div class="inspect" id="inspect" hidden></div>
+
+  <nav class="dock">
+    <button class="dock-btn" id="lensBtn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 8.5l9 4.5 9-4.5L12 4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m3 12.5 9 4.5 9-4.5M3 16.5 12 21l9-4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" opacity=".55"/></svg>
+      <span id="lensLabel">Lens</span>
+    </button>
+    <button class="dock-btn" id="signalBtn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".5"/></svg>
+      <span id="signalLabel">Call</span>
+    </button>
+    <button class="evolve" id="evolveBtn" type="button" aria-label="Choose a mutation">
+      <svg class="evolve-ring" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="ring-bg"/><circle cx="32" cy="32" r="28" class="ring-fg" id="dnaRing"/></svg>
+      <svg class="evolve-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3c0 4.5 8 4.500 8 9s-8 4.500-8 9M16 3c0 4.500-8 4.500-8 9s8 4.500 8 9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M9.300 6.500h5.400M9.300 17.500h5.400M10 12h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".7"/></svg>
+      <span class="evolve-label" id="evolveLabel">Mutate</span>
+    </button>
+    <button class="dock-btn" id="findBtn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.500" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 2.500v4M12 17.500v4M2.500 12h4M17.500 12h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Find</span>
+    </button>
+    <button class="dock-btn" id="speciesBtn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-7m0 0c0-4-5-3-5-8m5 8c0-4 5-3 5-8M12 14c0-3 0-6 0-11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Life</span>
+    </button>
+  </nav>
+</div>
+
+<div class="flash" id="flash"></div>
+
+<!-- start -->
+<section class="screen start" id="start">
+  <div class="start-inner">
+    <p class="kicker">A game of deep time</p>
+    <h1 class="title">Clade</h1>
+    <p class="lede">One cell. Four billion years. Steer a lineage through a world that is trying, without malice, to end it.</p>
+    <h2 class="label">Choose an ancestor</h2>
+    <div class="ancestors" id="ancestors" role="radiogroup" aria-label="Ancestor"></div>
+    <div class="seed-row">
+      <label for="seedInput">World</label>
+      <input id="seedInput" type="text" inputmode="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button class="ghost" id="seedShuffle" type="button">Shuffle</button>
+    </div>
+    <div class="start-actions">
+      <button class="primary" id="beginBtn" type="button">Begin</button>
+      <button class="ghost" id="resumeBtn" type="button" hidden>Resume saved lineage</button>
+    </div>
+    <p class="fine">Tap the world to call your kind. Fill the helix to mutate. Everything else is selection.</p>
+  </div>
+</section>
+
+<!-- draft -->
+<section class="sheet-wrap" id="draft" hidden>
+  <div class="sheet draft">
+    <header class="sheet-head">
+      <div><p class="kicker" id="draftKicker">A mutation takes hold</p><h2 id="draftTitle">Choose one</h2></div>
+      <button class="ghost" id="draftLater" type="button">Later</button>
+    </header>
+    <div class="cards" id="cards"></div>
+    <footer class="sheet-foot">
+      <button class="ghost" id="rerollBtn" type="button">Reshuffle</button>
+      <span class="fine" id="draftNote"></span>
+    </footer>
+  </div>
+</section>
+
+<!-- species -->
+<section class="sheet-wrap" id="life" hidden>
+  <div class="sheet life">
+    <header class="sheet-head">
+      <div><p class="kicker">Census</p><h2>The living and the lost</h2></div>
+      <button class="ghost" id="lifeClose" type="button">Close</button>
+    </header>
+    <div class="life-list" id="lifeList"></div>
+  </div>
+</section>
+
+<!-- menu -->
+<section class="sheet-wrap" id="menu" hidden>
+  <div class="sheet menu">
+    <header class="sheet-head">
+      <div><p class="kicker">Paused</p><h2>Clade</h2></div>
+      <button class="ghost" id="menuClose" type="button">Resume</button>
+    </header>
+    <div class="menu-body">
+      <button class="row-btn" id="soundBtn" type="button">Sound: on</button>
+      <button class="row-btn" id="helpBtn" type="button">How to play</button>
+      <button class="row-btn" id="quitBtn" type="button">Abandon this lineage</button>
+      <div class="help" id="help" hidden>
+        <p><b>You are a lineage, not an animal.</b> Each of your kind carries its own genes. Children differ slightly from parents, the unfit die first, and your population adapts without you.</p>
+        <p><b>Call</b> them by tapping the world. Switch the signal to <b>Scatter</b> to clear ground before a strike or an eruption.</p>
+        <p><b>Mutate</b> when the helix fills. Traits are leaps selection cannot make alone. Three traits from the current era unlock its keystone, which carries all life into the next age.</p>
+        <p><b>Lens</b> shows heat, poison, oxygen, salt and light across the world, with a marker for what your kind tolerates. <b>Life</b> shows what is killing them.</p>
+        <p>If your species dies but a daughter species survives, you continue as her.</p>
+      </div>
+      <p class="fine" id="seedNote"></p>
+    </div>
+  </div>
+</section>
+
+<!-- era change, ending -->
+<section class="screen interlude" id="interlude" hidden>
+  <div class="interlude-inner">
+    <p class="kicker" id="interKicker"></p>
+    <h1 class="title small" id="interTitle"></h1>
+    <p class="lede" id="interLede"></p>
+    <div class="inter-list" id="interList"></div>
+    <div class="start-actions">
+      <button class="primary" id="interBtn" type="button">Continue</button>
+      <button class="ghost" id="interAlt" type="button" hidden></button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
