@@ -3,31 +3,54 @@
 
 import { Rng, clamp } from './rng.js';
 import { NG, GI } from './genes.js';
-import { TRAIT_BY_ID, KEYSTONES, aggregateMods, draftCards, keystoneCard, eligibleTraits } from './traits.js';
+import { TRAIT_BY_ID, KEYSTONES, KEYSTONE_NEED, aggregateMods, eligibleTraits, tierTraitCount, keystoneFor, kingdomForGuild } from './traits.js';
 import { World, WORLD, HALF, ERAS, NCELL } from './world.js';
 import { makeGenus, makeEpithet } from './names.js';
 import { EVENT_BY_ID, scheduleEvent } from './events.js';
 
-export const MAXA = 640;
-export const MAXF = 760;
+export const MAXA = 1240;
+export const MAXF = 900;
 const HG = 24, HC = WORLD / HG;
-const SOFT_CAP = 330, HARD_CAP = 460;
-const MAX_SPECIES = 7;
-// Making your own food is a microbe's game. Bodies that move cannot live on it.
-const PHOTO_ERA = [1, 0.8, 0.25, 0.1, 0.1];
-const CHEMO_ERA = [1, 0.8, 0.3, 0.15, 0.15];
+// Things that sit and absorb (plants, fungi, microbial mats) and things that move are capped apart,
+// so a forest cannot crowd out its own grazers.
+// room for producers, decomposers and everything that moves: in the water, then on land. The land is its own
+// empty world until something can live there; a full sea does not stop it filling.
+const CAP_SOFT = [250, 90, 250, 150, 50, 110], CAP_HARD = [330, 130, 340, 200, 70, 150];
+const MAX_SPECIES = 16;
+// How well each kingdom's bodies live on light or on the dead, by body plan. Plants and fungi grow into
+// it; an animal body gives it up. Mineral eating stays a microbe's trade.
+const PHOTO_K = { M: [1, 1, 1, 1, 1], P: [1, 1, 1.15, 1.3, 1.5], F: [0.3, 0.3, 0.1, 0.1, 0.1], A: [1, 0.5, 0.12, 0.05, 0.05] };
+const DECOMP_K = { M: [1, 1, 1, 1, 1], P: [0.3, 0.2, 0.1, 0.1, 0.1], F: [1, 1, 1.15, 1.3, 1.5], A: [1, 0.5, 0.15, 0.1, 0.1] };
+const CHEMO_PLAN = [1, 0.8, 0.3, 0.15, 0.15];
+// The loop everything hangs on. Producers turn light and nutrients into growth and shed what they
+// cannot use as food. Whatever dies becomes dead matter. Decomposers eat that and free the nutrients.
+const PHOTO_GAIN = 15, CHEMO_GAIN = 13, NUTR_HALF = 0.15, NUTR_PER_E = 0.003;
+const DECOMP_GAIN = 4.5, DETR_HALF = 2, DECOMP_EFF = 2.4, MINERALISE = 0.012;
+const SHED_SIZE = 9, SHED_TAX = 0.25;   // a quarter of everything a producer makes is growth that others can eat
+// Organic matter nobody alive made: plenty in the young ocean, then it thins and life has to grow its own.
+const SOUP_START = 1, SOUP_END = 0.1, SOUP_TIME = 170;
+const O2_HALF = 150, O2_TIME = 500;   // photosynthesis (energy per second) at which oxygen sits halfway; how slowly the air follows
+const KEY_WAIT = [110, 130, 150, 160];   // seconds a lineage spends at a body plan before the next can arise
+export const GUILDS = ['phototroph', 'chemotroph', 'decomposer', 'grazer', 'hunter'];
+// The player is the planet: standing pushes on the climate, sudden strikes, and hands on the ground.
+export const DIALS = ['temp', 'oxy', 'salt', 'sun', 'tox', 'fert', 'sea', 'mut'];
+const DIAL_RATE = 0.09;           // dial units per second: the world does not turn on a coin
+export const STRIKES = ['meteor', 'erupt', 'bloom', 'plague', 'bounty', 'invader'];
+const STRIKE_GAP = 8;
+export const N_FORMS = 6;         // body-shape families per body plan
 
 export const ST = { IDLE: 0, WANDER: 1, FORAGE: 2, HUNT: 3, FLEE: 4, RALLY: 5, MIGRATE: 6, HERD: 7, COURT: 8 };
 
 // Heredity. Every birth copies the parent's genes with small errors (p per gene, size sigma) and, rarely,
 // a single large tracked mutation (macro) whose spread through the population is followed until it is
 // lost or fixed. Sex recombines two genomes and supplies several times as many mutations.
-export const MUT = { clonal: { p: 0.14, sigma: 0.045, macro: 0.05 }, sexual: { p: 0.45, sigma: 0.06, macro: 0.2 } };
+export const MUT = { clonal: { p: 0.2, sigma: 0.055, macro: 0.06 }, sexual: { p: 0.5, sigma: 0.07, macro: 0.24 } };
 export const FIX_FRAC = 0.95;      // share of a species that must carry a mutation for it to count as fixed
 export const SUB_MAX = 4;          // subspecies per species, the nominate one included
 export const SUB_FST = 0.25, SUB_D = 0.03;      // differentiation needed to name a subspecies
+export const BARRIER_EASE = 0.5;   // ...both halved when a sea or a landmass physically separates the two groups
 export const SPLIT_FST = 0.45, SPLIT_D = 0.06;  // ... and for a subspecies to become a species
-const DNA_PER_BIRTH = 0.8;
+const DNA_PER_BIRTH = 0.7;
 const newSub = (name, time) => ({ name, born: time, pop: 0, cx: 0, cy: 0, div: 0, fst: 0, gone: false });
 export const DEATHS = ['starvation', 'predators', 'old age', 'plague', 'temperature', 'salt or drought', 'toxins', 'ultraviolet', 'oxygen', 'wrong habitat', 'catastrophe'];
 const D_STARVE = 0, D_EATEN = 1, D_AGE = 2, D_DISEASE = 3, D_IMPACT = 10;
@@ -35,46 +58,48 @@ const D_STARVE = 0, D_EATEN = 1, D_AGE = 2, D_DISEASE = 3, D_IMPACT = 10;
 const gSIZE = GI.size, gSPEED = GI.speed, gSENSE = GI.sense, gMETAB = GI.metab, gDIET = GI.diet, gAGGRO = GI.aggro,
   gARMOR = GI.armor, gWEAPON = GI.weapon, gTHERMO = GI.thermo, gOSMO = GI.osmo, gTOX = GI.toxRes, gUV = GI.uvRes,
   gAER = GI.aerobic, gHAB = GI.habitat, gFEC = GI.fecund, gLONG = GI.longevity, gSOC = GI.social, gCAMO = GI.camo,
-  gIMM = GI.immune, gPHOTO = GI.photo, gCHEMO = GI.chemo, gBRAIN = GI.brain, gHUE = GI.hue;
+  gIMM = GI.immune, gPHOTO = GI.photo, gCHEMO = GI.chemo, gBRAIN = GI.brain, gDECOMP = GI.decomp, gHUE = GI.hue;
 
+// The five ways of making a living that the first cells start with.
 export const ARCHETYPES = [
-  { id: 'sun', title: 'Sun eater', blurb: 'Drifts in bright shallows turning light into sugar. Peaceful, slow, and at the mercy of the sun.',
-    genes: { photo: 0.85, speed: 0.2, uvRes: 0.7, habitat: 0.12, diet: 0.1, aggro: 0.1, size: 0.3, sense: 0.25, armor: 0.4 }, traits: ['chloroplast'] },
-  { id: 'vent', title: 'Vent dweller', blurb: 'Feeds on minerals in hot, poisoned depths where few can follow.',
-    genes: { chemo: 0.85, thermo: 0.75, toxRes: 0.75, habitat: 0.9, speed: 0.22, diet: 0.15, aggro: 0.15, sense: 0.25, armor: 0.5 }, traits: ['chemoenzyme'] },
-  { id: 'grazer', title: 'Grazer', blurb: 'Sweeps up drifting nutrients. Quick and fertile. Also delicious.',
-    genes: { diet: 0.08, speed: 0.55, fecund: 0.7, sense: 0.5, size: 0.3, aggro: 0.15 }, traits: ['cilia'] },
-  { id: 'hunter', title: 'Hunter', blurb: 'Engulfs smaller cells whole. Thrives exactly as long as there is prey.',
-    genes: { diet: 0.82, aggro: 0.75, speed: 0.72, size: 0.6, weapon: 0.5, sense: 0.6, fecund: 0.4 }, traits: ['phago'] },
+  { id: 'sun', n: 26, spread: 11, title: 'Sun eater', genes: { photo: 0.85, fecund: 0.65, speed: 0.2, uvRes: 0.7, habitat: 0.4, diet: 0.1, aggro: 0.1, size: 0.3, sense: 0.25, armor: 0.4 }, traits: ['chloroplast'] },
+  { id: 'vent', n: 16, spread: 9, title: 'Vent dweller', genes: { chemo: 0.85, fecund: 0.65, thermo: 0.75, toxRes: 0.75, habitat: 0.1, speed: 0.22, diet: 0.15, aggro: 0.15, sense: 0.25, armor: 0.5 }, traits: ['chemoenzyme'] },
+  { id: 'rot', n: 24, spread: 10, title: 'Rot eater', genes: { decomp: 0.85, fecund: 0.65, speed: 0.2, habitat: 0.3, diet: 0.1, aggro: 0.1, size: 0.3, sense: 0.25, toxRes: 0.4, immune: 0.5 }, traits: ['saprotroph'] },
+  { id: 'grazer', n: 20, spread: 7, title: 'Grazer', genes: { diet: 0.08, speed: 0.55, fecund: 0.7, sense: 0.5, size: 0.3, aggro: 0.15 }, traits: ['cilia'] },
+  { id: 'hunter', n: 8, spread: 7, title: 'Hunter', genes: { diet: 0.82, aggro: 0.75, speed: 0.72, size: 0.6, weapon: 0.5, sense: 0.6, fecund: 0.4 }, traits: ['phago'] },
 ];
 
 const BASE_GENES = {
   size: 0.4, speed: 0.4, sense: 0.4, metab: 0.5, diet: 0.25, aggro: 0.3, armor: 0.15, weapon: 0.15, thermo: 0.5, osmo: 0.5,
-  toxRes: 0.25, uvRes: 0.3, aerobic: 0.15, habitat: 0.5, fecund: 0.5, longevity: 0.4, social: 0.3, camo: 0.15, immune: 0.3,
-  photo: 0.05, chemo: 0.05, brain: 0.15, hue: 0.5,
+  toxRes: 0.25, uvRes: 0.3, aerobic: 0.15, habitat: 0.35, fecund: 0.5, longevity: 0.4, social: 0.3, camo: 0.15, immune: 0.3,
+  photo: 0.05, chemo: 0.05, brain: 0.15, decomp: 0.05, hue: 0.5,
 };
+// Plants run green, fungi run to earth and wine; animals wear anything.
+const HUE_BAND = { P: [0.2, 0.44], F: [0.9, 1.13] };
 
 export class Sim {
   constructor(opts = {}) {
     this.seed = (opts.seed ?? 12345) >>> 0;
     this.rng = new Rng(this.seed ^ 0x51ed270b);
     this.eraIdx = opts.era ?? 0;
-    this.world = new World(this.worldSeed(this.eraIdx), this.eraIdx);
+    this.world = new World(this.seed, this.eraIdx);
     this.time = 0;
     this.eraTime = 0;
     this.out = [];
     this.species = [];
-    this.playerIdx = -1;
     this.over = false;
     this.won = false;
-    this.beacon = null;
     this.pending = [];
     this.lastEvent = '';
-    this.draft = null;
-    this.rerolls = 1;
-    this.stats = { peak: 0, births: 0, extinctions: 0, cards: 0, heirs: 0 };
+    this.dial = {}; this.dialTarget = {};
+    for (const k of DIALS) { this.dial[k] = 0; this.dialTarget[k] = 0; }
+    this.strikeAt = 0; this.quiet = false;
+    this.stats = { peak: 0, births: 0, extinctions: 0, species: 0, leaps: 0 };
+    this.hand = [];                  // organisms the player has lifted and not yet put down
+    this.nClass = [0, 0, 0, 0, 0, 0]; this.guildPop = [0, 0, 0, 0, 0];
+    this._photo = 0; this.photoRate = 0;
     this._secAcc = 0; this._histAcc = 0; this._foodAcc = 0;
-    this.nextEvent = 70; this.nextSpeciation = 90; this.lastStandEra = -1;
+    this.nextEvent = 70; this.nextSpeciation = 90;
     this.uid = 1;
     this.alleleSeq = 1; this.alleles = {};
     this._tagAcc = 0; this._subAcc = 0;
@@ -96,7 +121,7 @@ export class Sim {
     this.atf = new Int16Array(A).fill(-1);
     this.acool = new Float32Array(A); this.arep = new Float32Array(A);
     this.ahurt = new Float32Array(A);
-    this.adis = new Float32Array(A); this.aimm = new Float32Array(A);
+    this.adis = new Float32Array(A); this.aimm = new Float32Array(A); this.ashed = new Float32Array(A);
     this.apois = new Float32Array(A);
     this.acrowd = new Float32Array(A); this.akin = new Float32Array(A); this.anear = new Float32Array(A); this.akin5 = new Float32Array(A);
     this.astress = new Float32Array(A); this.akind = new Uint8Array(A);
@@ -112,7 +137,7 @@ export class Sim {
     this.dpower = new Float32Array(A); this.dtough = new Float32Array(A); this.ddrive = new Float32Array(A);
     this.dmaxAge = new Float32Array(A); this.dthink = new Float32Array(A); this.dplant = new Float32Array(A);
     this.dmeat = new Float32Array(A); this.dphoto = new Float32Array(A); this.dchemo = new Float32Array(A);
-    this.dcamo = new Float32Array(A); this.dimm = new Float32Array(A);
+    this.dcamo = new Float32Array(A); this.dimm = new Float32Array(A); this.ddecomp = new Float32Array(A); this.dauto = new Float32Array(A); this.dclass = new Uint8Array(A);
     this.free = [];
     this.hhead = new Int16Array(HG * HG); this.hnext = new Int16Array(A);
 
@@ -124,50 +149,156 @@ export class Sim {
     this.fhead = new Int16Array(HG * HG); this.fnext = new Int16Array(MAXF);
     this.foodVersion = 0;
 
-    if (!opts.blank) this.populate(opts.archetype ?? 'grazer', opts.playerName);
+    if (!opts.blank) this.populate();
   }
-
-  worldSeed(era) { return (this.seed + era * 7919) >>> 0; }
 
   emit(ev) { if (this.out.length < 400) this.out.push(ev); }
 
   // ── species ────────────────────────────────────────────────────────────
 
-  createSpecies({ genus, epithet, hue, traits, plan, parent = -1, lineage = -1, base, isPlayer = false }) {
+  createSpecies({ genus, epithet, hue, traits, plan, parent = -1, lineage = -1, kingdom = 'M', guild = 3 }) {
     const id = this.species.length;
     const sp = {
       id, genus, epithet, hue, traits: traits.slice(), plan, parent, lineage: lineage < 0 ? id : lineage,
-      born: this.time, bornEra: this.eraIdx, extinctAt: -1, pop: 0, dna: 0, cards: 0, isPlayer,
-      base: base || null, mods: null, deaths: new Array(DEATHS.length).fill(0), births: 0, kills: 0,
-      geneMean: new Array(NG).fill(0), hist: [], geomVersion: 0, mutBoost: 0, refuge: 0, peak: 0,
-      variant: this.rng.int(100000),
+      kingdom, guild, rooted: false, planAt: this.time,
+      born: this.time, bornEra: this.eraIdx, extinctAt: -1, pop: 0, dna: 0, cards: 0,
+      mods: null, deaths: new Array(DEATHS.length).fill(0), births: 0, kills: 0,
+      geneMean: new Array(NG).fill(0), hist: [], geomVersion: 0, mutBoost: 0, peak: 0,
+      variant: this.rng.int(100000), form: 0,
       subs: [newSub('', this.time)], arisen: 0, fixedN: 0, fixed: [], spread: [], segregating: 0, gen: 1,
     };
     sp.mods = aggregateMods(sp.traits);
+    sp.rooted = (kingdom === 'P' || kingdom === 'F') && plan >= 2;
+    const from = parent >= 0 ? this.species[parent] : null;
+    sp.form = from && from.plan === plan && this.rng.chance(0.3) ? from.form : this.pickForm(plan, kingdom);
     this.species.push(sp);
+    this.stats.species++;
     return sp;
   }
 
-  dnaCost(sp) { return Math.min(130, 50 + sp.cards * 10); }
+  // A body-shape family for a new species: whichever its contemporaries use least.
+  pickForm(plan, kingdom) {
+    const used = new Array(N_FORMS).fill(0);
+    for (const s of this.species) if (s.extinctAt < 0 && s.plan === plan && s.kingdom === kingdom) used[s.form % N_FORMS]++;
+    let best = [], low = 1e9;
+    for (let f = 0; f < N_FORMS; f++) { if (used[f] < low) { low = used[f]; best = [f]; } else if (used[f] === low) best.push(f); }
+    return this.rng.pick(best);
+  }
+
+  // A colour inside the kingdom's band, as far as it can get from its relatives.
+  pickHue(kingdom, near) {
+    const band = HUE_BAND[kingdom];
+    if (!band) return near === undefined ? this.rng.next() : (near + (this.rng.chance(0.5) ? 1 : -1) * this.rng.range(0.1, 0.28) + 1) % 1;
+    let best = band[0], bestD = -1;
+    for (let k = 0; k < 8; k++) {
+      const h = this.rng.range(band[0], band[1]);
+      let d = 1;
+      for (const s of this.species) if (s.extinctAt < 0 && s.kingdom === kingdom) d = Math.min(d, Math.abs(((s.hue - h + 1.5) % 1) - 0.5));
+      if (d > bestD) { bestD = d; best = h; }
+    }
+    return best % 1;
+  }
+
+  // ── the player's hands: climate dials and strikes ──────────────────────
+
+  setDial(key, v) { if (key in this.dialTarget) this.dialTarget[key] = clamp(v, key === 'mut' ? 0 : -1, 1); }
+
+  // Aim one of the planet's events at a point. Returns false while the last one is still settling.
+  unleash(id, x, y) {
+    const def = EVENT_BY_ID[id];
+    if (!def || this.over || this.time < this.strikeAt) return false;
+    this.strikeAt = this.time + STRIKE_GAP;
+    this.pending.push({ id, at: this.time + (def.local ? 5 : 2), x, y, r: def.radius || 0, aimed: true });
+    this.emit({ t: 'toast', kind: def.good ? 'good' : 'warn', title: def.name, text: def.warn, x: def.local ? x : undefined, y: def.local ? y : undefined });
+    return true;
+  }
+
+  // Raise or carve the ground. Whatever lives there has to cope with what it becomes.
+  shape(x, y, r, amt) { if (!this.over) this.world.shape(x, y, r, amt); }
+
+  openVent(x, y) {
+    if (this.over) return;
+    this.world.addVent(x, y);
+    this.emit({ t: 'fx', k: 'erupt', x, y });
+  }
+
+  // Lift up to `max` organisms from around a point; they wait in the hand until put down.
+  scoop(x, y, r = 7, max = 16) {
+    const near = [];
+    for (let i = 0; i < this.n; i++) {
+      if (this.asp[i] < 0) continue;
+      const d = (this.ax[i] - x) ** 2 + (this.ay[i] - y) ** 2;
+      if (d < r * r) near.push([d, i]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    for (const [, i] of near.slice(0, max - this.hand.length)) {
+      const sp = this.species[this.asp[i]], o = i * NG;
+      this.hand.push({ sp: sp.id, genes: Array.from(this.genes.subarray(o, o + NG)), tags: Array.from(this.atag.subarray(o, o + NG)), sub: this.asub[i], e: this.ae[i] / this.dmaxE[i], age: this.aage[i], gen: this.agen[i] });
+      sp.pop--; this.alive--; this.asp[i] = -1; this.free.push(i);
+    }
+    return this.hand.length;
+  }
+
+  drop(x, y) {
+    const tmp = new Float32Array(NG);
+    let n = 0;
+    for (const h of this.hand) {
+      if (this.species[h.sp].extinctAt >= 0) continue;
+      tmp.set(h.genes);
+      const a = this.rng.range(0, 6.283), r = Math.sqrt(this.rng.next()) * 5;
+      const i = this.addAgent(h.sp, x + Math.cos(a) * r, y + Math.sin(a) * r, tmp, 0, Math.max(0.5, h.e), h.gen);
+      if (i < 0) continue;
+      this.atag.set(h.tags, i * NG); this.asub[i] = h.sub; this.aage[i] = h.age; n++;
+    }
+    this.hand.length = 0;
+    return n;
+  }
+
+  // Room for one more species of this kind? No one way of life may take every slot.
+  roomFor(sp) {
+    const alive = this.aliveSpecies();
+    return alive.length < MAX_SPECIES && alive.filter(o => o.guild === sp.guild && o.kingdom === sp.kingdom).length < 4;
+  }
+
+  dnaCost(sp) { return Math.min(80, 34 + sp.cards * 6); }
 
   // Events start gentle and grow harsher the longer a run lasts.
   intensity() { return clamp(0.5 + this.time / 700, 0.5, 1.25); }
 
   addTrait(sp, id) {
     if (sp.traits.includes(id)) return false;
-    if (id === 'endotherm') sp.traits = sp.traits.filter(t => t !== 'ectotherm');
+    const t = TRAIT_BY_ID[id];
+    if (id === 'endotherm') sp.traits = sp.traits.filter(x => x !== 'ectotherm');
     sp.traits.push(id);
-    if (id === 'adhesion') sp.plan = Math.max(sp.plan, 1);
-    if (id === 'bilateral') sp.plan = Math.max(sp.plan, 2);
-    if (id === 'tetrapod') sp.plan = Math.max(sp.plan, 3);
-    if (id === 'endotherm') sp.plan = Math.max(sp.plan, 4);
+    if (t.plan && t.plan > sp.plan) {
+      // a new body plan; the first step out of single cells also settles what kingdom this lineage belongs to
+      sp.plan = t.plan; sp.planAt = this.time;
+      if (sp.kingdom === 'M') {
+        sp.kingdom = kingdomForGuild(sp.guild);
+        sp.hue = this.pickHue(sp.kingdom, sp.hue);
+        const first = !this.species.some(o => o !== sp && o.kingdom === sp.kingdom);
+        this.emit({ t: 'kingdom', sp: sp.id, k: sp.kingdom, first });
+      }
+      sp.rooted = (sp.kingdom === 'P' || sp.kingdom === 'F') && sp.plan >= 2;
+      sp.form = this.pickForm(sp.plan, sp.kingdom);
+      this.stats.leaps++;
+    }
+    const wasLand = sp.mods && sp.mods.landOK;
     sp.mods = aggregateMods(sp.traits);
     sp.geomVersion++;
+    // the trait that makes land liveable is itself a step up the beach
+    if (sp.mods.landOK && !wasLand) for (let i = 0; i < this.n; i++) if (this.asp[i] === sp.id) this.genes[i * NG + gHAB] = Math.min(1, this.genes[i * NG + gHAB] + 0.2);
     for (let i = 0; i < this.n; i++) if (this.asp[i] === sp.id) this.derive(i);
+    if (sp.plan > this.eraIdx) this.setAge(sp.plan, sp);
     return true;
   }
 
-  get player() { return this.species[this.playerIdx]; }
+  // An age of the world begins when some lineage first reaches its body plan. The planet itself carries on.
+  setAge(idx, by) {
+    this.eraIdx = idx; this.eraTime = 0;
+    this.world.setEra(idx);
+    this.emit({ t: 'era', idx, by: by ? by.id : -1 });
+  }
 
   aliveSpecies() { return this.species.filter(s => s.extinctAt < 0); }
 
@@ -189,7 +320,7 @@ export class Sim {
     this.athink[i] = this.rng.range(0, 0.4);
     this.astate[i] = ST.IDLE; this.atgt[i] = -1; this.atf[i] = -1; this.amate[i] = -1;
     this.acool[i] = 0; this.arep[i] = 3; this.ahurt[i] = 0; this.adis[i] = 0; this.aimm[i] = 0; this.apois[i] = 0;
-    this.acrowd[i] = 0; this.akin[i] = 0; this.anear[i] = 0; this.astress[i] = 0; this.akind[i] = 0;
+    this.acrowd[i] = 0; this.akin[i] = 0; this.anear[i] = 0; this.astress[i] = 0; this.akind[i] = 0; this.ashed[i] = 0;
     this.aid[i] = this.uid++;
     this.derive(i);
     this.ae[i] = this.dmaxE[i] * energyFrac;
@@ -199,32 +330,39 @@ export class Sim {
   }
 
   derive(i) {
-    const o = i * NG, g = this.genes, sp = this.species[this.asp[i]], m = sp.mods;
-    if (this.world.era.land && !m.landOK && !m.flight && g[o + gHAB] > 0.4) g[o + gHAB] = 0.4;
+    const o = i * NG, g = this.genes, sp = this.species[this.asp[i]], m = sp.mods, K = sp.kingdom, plan = sp.plan;
+    if (!m.landOK && !m.flight && g[o + gHAB] > 0.4) g[o + gHAB] = 0.4;
     const size = g[o + gSIZE], armor = g[o + gARMOR], weapon = g[o + gWEAPON], diet = g[o + gDIET];
     const mass = 0.5 + size * 1.8;
     const metab = 0.6 + g[o + gMETAB] * 0.9;
-    const photoCap = g[o + gPHOTO] * 0.2 * m.photo * PHOTO_ERA[this.eraIdx];
-    const chemoCap = g[o + gCHEMO] * 0.2 * m.chemo * CHEMO_ERA[this.eraIdx];
-    const sess = clamp((photoCap + chemoCap) * 1.6, 0, 1);
+    const photoCap = g[o + gPHOTO] * 0.2 * m.photo * PHOTO_K[K][plan];
+    const chemoCap = g[o + gCHEMO] * 0.2 * m.chemo * CHEMO_PLAN[plan];
+    const decompCap = g[o + gDECOMP] * 0.2 * m.decomp * DECOMP_K[K][plan];
+    let auto = photoCap + chemoCap + decompCap;
+    // absorbing only pays for a body committed to it: a swimmer with a few chloroplasts gets very little
+    const commit = K === 'P' || K === 'F' ? 1 : Math.min(1, (auto / 0.25) ** 2);
+    const sess = clamp(auto * 1.6, 0, 1);
+    const still = K === 'P' || K === 'F' || auto > 0.25;   // a body that lives by absorbing does not chase anything
     const m75 = Math.pow(mass, 0.75);
     this.dmass[i] = mass; this.dm75[i] = m75;
     this.drad[i] = 0.42 + size * 0.62;
-    this.dspd[i] = (2.4 + g[o + gSPEED] * 5.2) * (0.7 + 0.3 * metab) * (1 - 0.28 * armor) * (1 - 0.18 * size) * (1 - 0.4 * sess) * m.speed;
-    this.dsense[i] = (4.5 + g[o + gSENSE] * 10.5) * m.sense;
+    this.dspd[i] = sp.rooted ? 0 : (2.4 + g[o + gSPEED] * 5.2) * (0.7 + 0.3 * metab) * (1 - 0.28 * armor) * (1 - 0.18 * size) * (1 - 0.4 * sess) * m.speed * (K === 'P' || K === 'F' ? 0.5 : 1);
+    this.dsense[i] = sp.rooted ? 7 : (4.5 + g[o + gSENSE] * 10.5) * m.sense;
     this.datk[i] = (0.2 + weapon) * m75 * (1 + m.attack);
     this.ddef[i] = clamp(armor * 0.55 + m.defense, 0, 0.85);
     this.dmaxE[i] = 60 * mass * m.energy;
-    this.dup[i] = 0.62 * m75 * metab * (1 + 0.45 * g[o + gBRAIN] + 0.2 * g[o + gSENSE] + 0.3 * weapon + 0.3 * armor
-      + 0.15 * g[o + gIMM] + 0.12 * g[o + gCAMO] + 0.12 * g[o + gTOX] + 0.12 * g[o + gUV] + 0.25 * g[o + gPHOTO] + 0.25 * g[o + gCHEMO]) * m.upkeep;
+    // a rooted body pays for no brain, senses or muscle
+    this.dup[i] = 0.62 * m75 * metab * (1 + (still ? 0 : 0.45 * g[o + gBRAIN] + 0.2 * g[o + gSENSE] + 0.3 * weapon) + 0.3 * armor
+      + 0.15 * g[o + gIMM] + 0.12 * g[o + gCAMO] + 0.12 * g[o + gTOX] + 0.12 * g[o + gUV] + 0.25 * g[o + gPHOTO] + 0.25 * g[o + gCHEMO] + 0.25 * g[o + gDECOMP]) * m.upkeep * (sp.rooted ? 0.8 : 1);
     this.dpower[i] = mass * (0.5 + weapon * 1.2) * (1 + m.attack);
     this.dtough[i] = mass * (0.6 + armor * 0.9 + weapon * 0.5) * (1 + m.defense + m.retaliate * 0.4);
-    this.ddrive[i] = (diet - 0.3) * 1.2 + g[o + gAGGRO] * 0.35;
-    this.dmaxAge[i] = (55 + g[o + gLONG] * 95) * m.life / (0.75 + 0.25 * metab);
-    this.dthink[i] = (0.5 - 0.28 * g[o + gBRAIN]) * m.think;
-    this.dplant[i] = clamp(Math.pow(1 - diet, 0.7) * 0.9 + m.plant, 0, 1.3);
-    this.dmeat[i] = clamp(Math.pow(diet, 0.7) * 0.9 + m.meat, 0, 1.3);
-    this.dphoto[i] = photoCap; this.dchemo[i] = chemoCap;
+    this.ddrive[i] = still ? -1 : (diet - 0.3) * 1.2 + g[o + gAGGRO] * 0.35;
+    this.dmaxAge[i] = (55 + g[o + gLONG] * 95) * m.life * (sp.rooted ? 1.5 : 1) / (0.75 + 0.25 * metab);
+    this.dthink[i] = sp.rooted ? 1.1 : (0.5 - 0.28 * g[o + gBRAIN]) * m.think;
+    this.dplant[i] = still ? 0 : clamp(Math.pow(1 - diet, 0.7) * 0.9 + m.plant, 0, 1.3);
+    this.dmeat[i] = still ? 0 : clamp(Math.pow(diet, 0.7) * 0.9 + m.meat, 0, 1.3);
+    this.dphoto[i] = photoCap * commit; this.dchemo[i] = chemoCap * commit; this.ddecomp[i] = decompCap * commit; this.dauto[i] = auto;
+    this.dclass[i] = K === 'P' ? 0 : K === 'F' ? 1 : auto > 0.25 ? (decompCap > photoCap + chemoCap ? 1 : 0) : 2;
     this.dcamo[i] = clamp(g[o + gCAMO] * 0.6 + m.camo, 0, 0.85);
     this.dimm[i] = clamp(g[o + gIMM] * 0.8 + m.immune, 0, 0.95);
   }
@@ -233,7 +371,11 @@ export class Sim {
     const sp = this.species[this.asp[i]];
     sp.pop--; sp.deaths[cause]++;
     this.alive--;
-    if (drop) this.addFood(this.ax[i], this.ay[i], 1, (cause === D_EATEN ? 18 : 12) * this.dmass[i], 28);
+    // a body that moved leaves a carcass for scavengers; one that sat and absorbed rots where it stood
+    if (drop) {
+      if (this.dclass[i] < 2) this.world.detr[this.world.cellAt(this.ax[i], this.ay[i])] += 11 * this.dmass[i];
+      else this.addFood(this.ax[i], this.ay[i], 1, (cause === D_EATEN ? 18 : 12) * this.dmass[i], 28);
+    }
     this.emit({ t: 'fx', k: 'death', x: this.ax[i], y: this.ay[i], sp: sp.id, cause });
     this.asp[i] = -1;
     this.free.push(i);
@@ -251,6 +393,7 @@ export class Sim {
 
   removeFood(f) {
     if (!this.falive[f]) return;
+    if (this.fval[f] > 0.5) this.world.detr[this.world.cellAt(this.fx[f], this.fy[f])] += this.fval[f] * 0.7;   // what nobody ate rots
     this.falive[f] = 0; this.ffree.push(f); this.fcount--; this.foodVersion++;
   }
 
@@ -258,18 +401,22 @@ export class Sim {
   stressAt(i, c, m) {
     const w = this.world, o = i * NG, g = this.genes;
     let total = 0, worst = 0, kind = 0;
-    let d = Math.abs(w.temp[c] - g[o + gTHERMO]) - (0.23 + m.thermoTol);
+    const dT = Math.abs(w.temp[c] - g[o + gTHERMO]), dS = Math.abs(w.salt[c] - g[o + gOSMO]), dO = Math.abs(w.oxy[c] - g[o + gAER]);
+    // a body a little off its optimum pays a little for it, so the genes follow the climate before it turns lethal
+    total += 0.05 * ((dT > 0.08 ? dT - 0.08 : 0) + (dS > 0.08 ? dS - 0.08 : 0) + (dO > 0.08 ? dO - 0.08 : 0));
+    let d = dT - (0.23 + m.thermoTol);
     if (d > 0) { total += d; if (d > worst) { worst = d; kind = 4; } }
-    d = (Math.abs(w.salt[c] - g[o + gOSMO]) - (0.24 + m.osmoTol)) * 0.8;
+    d = (dS - (0.24 + m.osmoTol)) * 0.8;
     if (d > 0) { total += d; if (d > worst) { worst = d; kind = 5; } }
     d = (w.tox[c] - (0.2 + g[o + gTOX] * 0.75 + m.tox)) * 1.2;
     if (d > 0) { total += d; if (d > worst) { worst = d; kind = 6; } }
     d = w.uv[c] - (0.3 + g[o + gUV] * 0.7 + m.uv);
     if (d > 0) { total += d; if (d > worst) { worst = d; kind = 7; } }
-    d = (Math.abs(w.oxy[c] - g[o + gAER]) - (0.3 + m.oxyTol)) * 0.8;
+    d = (dO - (0.3 + m.oxyTol)) * 0.8;
     if (d > 0) { total += d; if (d > worst) { worst = d; kind = 8; } }
     d = (Math.abs(w.terrain[c] - g[o + gHAB]) - (0.36 + m.habTol)) * (m.flight ? 0.4 : 0.8);
     if (d > 0) { total += d; if (d > worst) { worst = d; kind = 9; } }
+    if (w.land[c] && !m.landOK && !m.flight) { total += 0.6; if (worst < 0.6) kind = 9; }   // left high and dry
     this._kind = kind;
     return total;
   }
@@ -281,7 +428,7 @@ export class Sim {
     for (const k in BASE_GENES) g[GI[k]] = BASE_GENES[k];
     for (const k in spec) g[GI[k]] = spec[k];
     g[gHUE] = 0.5;
-    g[gAER] = clamp(this.world.era.oxy + 0.03, 0, 1);
+    g[gAER] = clamp(this.world.o2 + 0.03, 0, 1);
     return g;
   }
 
@@ -298,7 +445,7 @@ export class Sim {
       if (w.land[c] && !mods.landOK && !mods.flight) continue;
       // climate genes get snapped to the home afterwards, so only judge what cannot be snapped
       let score = w.fert[c] * 0.6;
-      score += genome[gPHOTO] * w.light[c] * 1.5 + genome[gCHEMO] * w.minerals[c] * 2;
+      score += genome[gPHOTO] * w.light[c] * 1.5 + genome[gCHEMO] * w.minerals[c] * 2 + genome[gDECOMP] * Math.min(1, w.detr[c] / 8);
       score -= Math.max(0, w.tox[c] - (0.2 + genome[gTOX] * 0.75 + mods.tox)) * 4;
       score -= Math.max(0, w.uv[c] - (0.3 + genome[gUV] * 0.7 + mods.uv)) * 4;
       score -= Math.abs(w.terrain[c] - genome[gHAB]) * 1.2;
@@ -315,7 +462,7 @@ export class Sim {
     g[gOSMO] += (w.salt[c] - g[gOSMO]) * amt;
     g[gAER] += (w.oxy[c] - g[gAER]) * amt;
     let hab = g[gHAB] + (w.terrain[c] - g[gHAB]) * amt;
-    if (w.era.land && !mods.landOK && !mods.flight) hab = Math.min(hab, 0.4);
+    if (!mods.landOK && !mods.flight) hab = Math.min(hab, 0.4);
     g[gHAB] = hab;
   }
 
@@ -334,27 +481,26 @@ export class Sim {
     }
   }
 
-  populate(archId, playerName) {
-    const order = [ARCHETYPES.find(a => a.id === archId) || ARCHETYPES[2]];
-    const rest = this.rng.shuffle(ARCHETYPES.filter(a => a !== order[0]));
-    order.push(...rest);
+  // Five kinds of microbe, each with its own way of making a living. Everything later descends from these.
+  populate() {
     const homes = [];
     const hue0 = this.rng.next();
-    order.forEach((arch, idx) => {
-      const isPlayer = idx === 0;
+    ARCHETYPES.forEach((arch, idx) => {
       const sp = this.createSpecies({
-        genus: isPlayer && playerName ? playerName.genus : makeGenus(this.rng),
-        epithet: isPlayer && playerName ? playerName.epithet : makeEpithet(this.rng),
-        hue: isPlayer ? 0.5 : (hue0 + 0.12 + idx * 0.23) % 1,
-        traits: arch.traits, plan: 0, isPlayer,
+        genus: makeGenus(this.rng), epithet: makeEpithet(this.rng), hue: (hue0 + idx * 0.19) % 1,
+        traits: arch.traits, plan: 0, guild: idx,
       });
-      if (isPlayer) { this.playerIdx = sp.id; sp.hue = 0.48; }
       const genome = this.makeGenome(arch.genes, sp);
-      const home = this.findHome(genome, sp.mods, homes);
+      let home = this.findHome(genome, sp.mods, homes);
+      if (arch.id === 'hunter') {
+        // hunters begin where the prey is
+        const g = homes[3], x = clamp(g.x + this.rng.range(-9, 9), -HALF + 8, HALF - 8), y = clamp(g.y + this.rng.range(-9, 9), -HALF + 8, HALF - 8), c = this.world.cellAt(x, y);
+        if (!this.world.land[c]) home = { x, y, c };
+      }
       homes.push(home);
-      this.seedSpecies(sp, genome, arch.id === 'hunter' ? (isPlayer ? 14 : 8) : isPlayer ? 26 : 20, home, arch.id === 'sun' || arch.id === 'vent' ? 11 : 7);
+      this.seedSpecies(sp, genome, arch.n, home, arch.spread);
     });
-    for (let k = 0; k < 260; k++) this.spawnPlant();
+    for (let k = 0; k < 800; k++) this.spawnPlant();   // the soup
     this.tickSecond(0);
   }
 
@@ -362,8 +508,8 @@ export class Sim {
     const w = this.world;
     const x = this.rng.range(-HALF + 1, HALF - 1), y = this.rng.range(-HALF + 1, HALF - 1);
     const c = w.cellAt(x, y);
-    if (this.rng.next() > w.fert[c]) return;
-    this.addFood(x, y, 0, 16, 100);
+    if (w.land[c] || this.rng.next() > w.fert[c]) return;
+    this.addFood(x, y, 0, 14, 100);
   }
 
   // ── main step ──────────────────────────────────────────────────────────
@@ -372,6 +518,11 @@ export class Sim {
     if (this.over) return;
     this.time += dt; this.eraTime += dt;
     const w = this.world;
+    for (const k of DIALS) {
+      const d = this.dialTarget[k] - this.dial[k];
+      if (d !== 0) this.dial[k] += Math.abs(d) <= DIAL_RATE * dt ? d : Math.sign(d) * DIAL_RATE * dt;
+    }
+    w.dial = this.dial;
     w.update(dt, this.time);
 
     // scheduled events
@@ -379,7 +530,7 @@ export class Sim {
       const gap = w.era.eventGap;
       const hurry = Math.max(0.55, 1 - this.eraTime / 1500);
       this.nextEvent = this.time + this.rng.range(gap[0], gap[1]) * hurry;
-      scheduleEvent(this);
+      if (!this.quiet) scheduleEvent(this);   // the player can ask the planet to keep its own moods to itself
     }
     for (let k = this.pending.length - 1; k >= 0; k--) {
       const ev = this.pending[k];
@@ -389,10 +540,9 @@ export class Sim {
         this.emit({ t: 'event', id: ev.id, x: ev.x, y: ev.y });
       }
     }
-    if (this.beacon) { this.beacon.ttl -= dt; if (this.beacon.ttl <= 0) this.beacon = null; }
 
-    // food
-    this._foodAcc += w.era.food * 2 * dt;
+    // food: a thin rain of organic matter from nowhere in particular; everything else has to be grown
+    this._foodAcc += w.era.food * 2 * (SOUP_END + (SOUP_START - SOUP_END) * Math.exp(-this.time / SOUP_TIME)) * (1 + Math.max(-0.9, w.climate.fert)) * dt;
     while (this._foodAcc >= 1) { this._foodAcc -= 1; if (this.fcount < MAXF - 80) this.spawnPlant(); }
     for (let f = 0; f < this.fn; f++) {
       if (!this.falive[f]) continue;
@@ -443,7 +593,7 @@ export class Sim {
     const x = this.ax[i], y = this.ay[i], o = i * NG, g = this.genes;
     const c = w.cellAt(x, y);
     const here = this.stressAt(i, c, m);
-    this.astress[i] = here * 7 * this.dm75[i] * m.stress * (sp.refuge > 0 ? 0.4 : 1);
+    this.astress[i] = here * 7 * this.dm75[i] * m.stress;
     this.akind[i] = this._kind;
 
     const R = this.dsense[i], R2 = R * R;
@@ -451,7 +601,8 @@ export class Sim {
     const aggro = g[o + gAGGRO];
     const hunts = this.ddrive[i] > 0.1 && this.dmeat[i] > 0.2;
     const myPower = this.dpower[i] * (1 + m.pack * Math.min(this.akin[i], 5) * 0.12), myTough = this.dtough[i];
-    let kin = 0, kin5 = 0, kx = 0, ky = 0, crowd = 0, near = 0, threat = -1, threatD = 1e9, prey = -1, preyScore = 1e9, mate = -1, mateD = 1e9;
+    let kin = 0, kin5 = 0, kx = 0, ky = 0, crowd = 0, near = 0, threat = -1, threatD = 1e9, prey = -1, preyScore = 1e9, mate = -1, mateD = 1e9, graze = -1, grazeD = 1e9;
+    const rooted = sp.rooted, browses = !rooted && this.dplant[i] > 0.45;
     const sick = this.adis[i] > 0;
     const mySub = this.asub[i], crossOK = sp.subs.length < 2 || rng.next() < 0.15;
 
@@ -469,17 +620,23 @@ export class Sim {
           if (sick && d2 < 9 && this.adis[j] <= 0 && this.aimm[j] <= 0 && rng.next() < 0.3 * (1 - this.dimm[j])) this.adis[j] = 14;
           continue;
         }
+        if (rooted) continue;
+        const spj = this.species[this.asp[j]];
+        // rooted things are not hunted or feared; a hungry browser takes bites out of them
+        if (spj.rooted) { if (browses && d2 < grazeD && spj.pop >= 8) { graze = j; grazeD = d2; } continue; }
         const d = Math.sqrt(d2);
         if (!m.lateral && d > R * (1 - this.dcamo[j])) continue;
         const theyHunt = this.ddrive[j] > 0.1 && this.dpower[j] > myTough * 0.75;
         // rare prey and tough, plant-like bodies are not worth a hunter's time
-        const iHunt = hunts && myPower > this.dtough[j] * 0.75 && this.species[this.asp[j]].pop >= 6 && (hungry > 0.85 || (this.species[this.asp[j]].pop >= 12 && (hungry > 0.55 || this.dphoto[j] + this.dchemo[j] < 0.3)));
+        // ...and neither is anything two body plans smaller: a beast does not chase single cells, it filters what they shed
+        const iHunt = hunts && spj.plan >= sp.plan - 1 && myPower > this.dtough[j] * 0.6 && spj.pop >= 6 && (hungry > 0.85 || (spj.pop >= 12 && (hungry > 0.55 || this.dauto[j] < 0.3)));
         if (theyHunt && !(iHunt && aggro > 0.55)) { if (d < threatD) { threat = j; threatD = d; } }
         else if (iHunt) { const s = d / (0.5 + this.dmass[j]); if (s < preyScore) { prey = j; preyScore = s; } }
-        else if (aggro > 0.72 && d < 3.5 && this.dpower[i] > this.dtough[j] * 0.6 && s_territorial(rng)) { prey = j; preyScore = 0; }
+        else if (aggro > 0.72 && d < 3.5 && spj.plan >= sp.plan - 1 && this.dpower[i] > this.dtough[j] * 0.6 && s_territorial(rng)) { prey = j; preyScore = 0; }
       }
     }
     this.acrowd[i] = crowd; this.akin[i] = kin; this.anear[i] = near; this.akin5[i] = kin5; this.amate[i] = mate;
+    if (rooted) { this.astate[i] = ST.IDLE; return; }   // it can only stand there and take what comes
 
     // flee
     if (threat >= 0 && threatD < R * (0.45 + 0.5 * (1 - aggro))) {
@@ -488,12 +645,6 @@ export class Sim {
       if (kin > 0 && g[o + gSOC] > 0.4) { fx += (kx / kin - x) * 0.04; fy += (ky / kin - y) * 0.04; }
       this.setTarget(i, x + fx * 12, y + fy * 12, ST.FLEE, m);
       return;
-    }
-    // player signals
-    const b = sp.isPlayer ? this.beacon : null;
-    if (b && b.mode === 1) {
-      const dx = x - b.x, dy = y - b.y, d = Math.hypot(dx, dy) + 0.01;
-      if (d < b.r) { this.setTarget(i, x + dx / d * 14, y + dy / d * 14, ST.FLEE, m); return; }
     }
     // conditions bad enough to kill come before food
     if (here > 0.15 && this.escape(i, x, y, here, R, m)) return;
@@ -525,16 +676,13 @@ export class Sim {
       }
     }
     if (food >= 0 && hungry < 0.9 && this.stressAt(i, w.cellAt(this.fx[food], this.fy[food]), m) > here + 0.1) food = -1;
-    if (b && b.mode === 0 && hungry < 0.6) {
-      const dx = b.x - x, dy = b.y - y, d = Math.hypot(dx, dy);
-      if (d < b.r) {
-        if (d > 5) { this.setTarget(i, b.x + rng.range(-3, 3), b.y + rng.range(-3, 3), ST.RALLY, m); return; }
-        if (food < 0) { this.setTarget(i, b.x + rng.range(-4, 4), b.y + rng.range(-4, 4), ST.WANDER, m); return; }
-      }
-    }
     if (food >= 0) {
       this.atf[i] = food; this.atgt[i] = -1; this.astate[i] = ST.FORAGE;
       this.atx[i] = this.fx[food]; this.aty[i] = this.fy[food];
+      return;
+    }
+    if (graze >= 0 && hungry > 0.4 && this.acool[i] < 1 && !(w.land[w.cellAt(this.ax[graze], this.ay[graze])] && !m.landOK && !m.flight)) {
+      this.atgt[i] = graze; this.astate[i] = ST.HUNT; this.atf[i] = -1;
       return;
     }
     if (here > 0.04 && this.escape(i, x, y, here, R, m)) return;
@@ -542,7 +690,7 @@ export class Sim {
     if (hunts && hungry > 0.35) {
       let bd = 1e9, bx = 0, by = 0;
       for (const o2 of this.species) {
-        if (o2.extinctAt >= 0 || o2.id === spIdx || o2.pop < 12 || o2.cx === undefined) continue;
+        if (o2.extinctAt >= 0 || o2.id === spIdx || o2.pop < 12 || o2.rooted || o2.cx === undefined) continue;
         const d = (o2.cx - x) * (o2.cx - x) + (o2.cy - y) * (o2.cy - y);
         if (d < bd) { bd = d; bx = o2.cx; by = o2.cy; }
       }
@@ -552,20 +700,20 @@ export class Sim {
         return;
       }
     }
-    const auto = this.dphoto[i] + this.dchemo[i];
+    const auto = this.dclass[i] < 2 ? 1 : 0;
     // courtship: a sexual animal that is ready to breed goes to its nearest partner
     if (m.sexual && auto <= 0.25 && mate >= 0 && mateD > 4 && this.arep[i] <= 0 && hungry < 0.5 && this.aage[i] > 5 + 10 * g[o + gLONG]) {
       this.setTarget(i, this.ax[mate], this.ay[mate], ST.COURT, m);
       return;
     }
-    // autotrophs climb toward better light or minerals, then sit
+    // absorbers drift toward better light, minerals or rot, then sit
     if (auto > 0.25) {
-      const gh = this.dphoto[i] * w.light[c] + this.dchemo[i] * w.minerals[c] - here * 2;
+      const gh = this.yieldAt(i, c) - here * 2;
       const a = rng.next() * 6.283, r = 5 + rng.next() * 7;
       const px = clamp(x + Math.cos(a) * r, -HALF + 1, HALF - 1), py = clamp(y + Math.sin(a) * r, -HALF + 1, HALF - 1);
       const pc = w.cellAt(px, py);
       if (!(w.land[pc] && !m.landOK)) {
-        const gp = this.dphoto[i] * w.light[pc] + this.dchemo[i] * w.minerals[pc] - this.stressAt(i, pc, m) * 2;
+        const gp = this.yieldAt(i, pc) - this.stressAt(i, pc, m) * 2;
         // ideal-free spread: weigh each spot by how many mouths already share it
         let hx = ((px + HALF) / HC) | 0, hy = ((py + HALF) / HC) | 0;
         if (hx >= HG) hx = HG - 1; if (hy >= HG) hy = HG - 1;
@@ -592,6 +740,12 @@ export class Sim {
       if (this.stressAt(i, w.cellAt(x2, y2), m) < this.stressAt(i, w.cellAt(x1, y1), m) - 0.01) this.setTarget(i, x2, y2, ST.WANDER, m);
       else this.setTarget(i, x1, y1, ST.WANDER, m);
     }
+  }
+
+  // What an absorber could expect to make standing in cell c.
+  yieldAt(i, c) {
+    const w = this.world, nu = w.nutr[c], dd = w.detr[c];
+    return this.dphoto[i] * w.light[c] * nu / (nu + NUTR_HALF) + this.dchemo[i] * w.minerals[c] + this.ddecomp[i] * dd / (dd + DETR_HALF);
   }
 
   // Probe a few directions and head for the least harmful one.
@@ -649,8 +803,9 @@ export class Sim {
           const eff = this.ftype[f] === 0 ? this.dplant[i] : this.dmeat[i];
           const room = this.dmaxE[i] - this.ae[i];
           const gain = this.fval[f] * eff;
-          if (gain <= room + 4) { this.ae[i] += Math.min(gain, room); this.removeFood(f); }
-          else { this.ae[i] = this.dmaxE[i]; this.fval[f] -= room / eff; }
+          const fc = w.cellAt(this.fx[f], this.fy[f]);
+          if (gain <= room + 4) { this.ae[i] += Math.min(gain, room); w.detr[fc] += this.fval[f] * 0.2; this.fval[f] = 0; this.removeFood(f); }
+          else { this.ae[i] = this.dmaxE[i]; this.fval[f] -= room / eff; w.detr[fc] += room / eff * 0.2; }
           this.astate[i] = ST.IDLE; this.athink[i] = Math.min(this.athink[i], 0.08);
         }
       }
@@ -663,7 +818,7 @@ export class Sim {
 
     const c = w.cellAt(x, y);
     let mob = 1;
-    if (w.era.land && !m.flight) {
+    if (!m.flight) {
       const hab = g[o + gHAB];
       mob = w.land[c] ? clamp(0.25 + hab * 1.1, 0.25, 1) * m.landSpeed : clamp(1.15 - hab * 0.9, 0.3, 1);
     }
@@ -680,7 +835,7 @@ export class Sim {
     else if (nx > HALF - 0.6) { nx = HALF - 0.6; vx = -Math.abs(vx) * 0.5; this.athink[i] = 0; }
     if (ny < -HALF + 0.6) { ny = -HALF + 0.6; vy = Math.abs(vy) * 0.5; this.athink[i] = 0; }
     else if (ny > HALF - 0.6) { ny = HALF - 0.6; vy = -Math.abs(vy) * 0.5; this.athink[i] = 0; }
-    if (w.era.land && !m.landOK && !m.flight && !w.land[c]) {
+    if (!m.landOK && !m.flight && !w.land[c]) {
       if (w.land[w.cellAt(nx, ny)]) {
         if (!w.land[w.cellAt(nx, y)]) { ny = y; vy = 0; }
         else if (!w.land[w.cellAt(x, ny)]) { nx = x; vx = 0; }
@@ -709,11 +864,38 @@ export class Sim {
     if (this.apois[i] > 0) { const p = Math.min(this.apois[i], 2.5 * dt); this.apois[i] -= p; burn += p / dt; }
     let gain = 0;
     const still = 1 - 0.6 * Math.min(1, vfrac);
-    if (this.dphoto[i] > 0.02) gain += this.dphoto[i] * w.light[c] * 4.6 * still / (1 + 0.45 * this.anear[i]);
-    if (this.dchemo[i] > 0.02) gain += this.dchemo[i] * w.minerals[c] * 9 * still / (1 + 0.3 * this.anear[i]);
+    if (this.dphoto[i] > 0.02) {
+      // light makes sugar only as fast as there are nutrients to build with, and uses them up
+      const nu = w.nutr[c];
+      const gp = this.dphoto[i] * w.light[c] * PHOTO_GAIN * still / (1 + 0.15 * this.anear[i]) * nu / (nu + NUTR_HALF * m.nutr);
+      gain += gp * (1 - SHED_TAX); this._photo += gp * dt; this.ashed[i] += gp * dt * SHED_TAX * m.shed;
+      w.nutr[c] = Math.max(0, nu - gp * dt * NUTR_PER_E);
+    }
+    if (this.dchemo[i] > 0.02) { const gc = this.dchemo[i] * w.minerals[c] * CHEMO_GAIN * still / (1 + 0.3 * this.anear[i]); gain += gc * (1 - SHED_TAX); this.ashed[i] += gc * dt * SHED_TAX; }
+    if (this.ddecomp[i] > 0.02) {
+      // rot: dead matter in, energy for the decomposer, nutrients back out for whoever grows here next
+      const dd = w.detr[c];
+      const take = Math.min(dd, this.ddecomp[i] * DECOMP_GAIN * still / (1 + 0.3 * this.anear[i]) * dd / (dd + DETR_HALF) * dt);
+      w.detr[c] = dd - take; gain += take * DECOMP_EFF / dt; w.nutr[c] += take * MINERALISE;
+    }
     gain += m.regen * 0.35;
+    w.nutr[c] += burn * dt * 0.0005;   // everything that breathes gives a little back
     let e = this.ae[i] + (gain - burn) * dt;
-    if (e > this.dmaxE[i]) e = this.dmaxE[i];
+    if (e > this.dmaxE[i]) {
+      // an absorber with more than it can hold puts the rest into growth too
+      if (this.dclass[i] < 2) this.ashed[i] += (e - this.dmaxE[i]) * 0.5 * m.shed;
+      e = this.dmaxE[i];
+    }
+    if (this.ashed[i] >= SHED_SIZE) {
+      // fronds, fruit, sloughed cells: the part of a producer that feeds everything else
+      this.ashed[i] -= SHED_SIZE;
+      if (this.fcount < MAXF - 40) {
+        const a = this.rng.next() * 6.283, r = 1 + this.rng.next() * 3;
+        let fx = clamp(x + Math.cos(a) * r, -HALF + 1, HALF - 1), fy = clamp(y + Math.sin(a) * r, -HALF + 1, HALF - 1);
+        if (w.land[w.cellAt(fx, fy)] !== w.land[c]) { fx = x; fy = y; }
+        this.addFood(fx, fy, 0, SHED_SIZE, 75);
+      } else w.detr[c] += SHED_SIZE * 0.7;
+    }
     this.ae[i] = e;
     this.aage[i] += dt;
     if (this.acool[i] > 0) this.acool[i] -= dt;
@@ -733,18 +915,26 @@ export class Sim {
     const fec = g[o + gFEC];
     if (this.arep[i] <= 0 && e > this.dmaxE[i] * (0.5 + 0.3 * (1 - fec)) && this.aage[i] > 5 + 10 * g[o + gLONG]) {
       // a species crowds itself out before it crowds out others; hunters hold territories
-      if (this.akin5[i] >= (this.dphoto[i] + this.dchemo[i] > 0.25 ? 4 : 7) || this.acrowd[i] >= 12) { this.arep[i] = 2; return; }
+      const sess = this.dclass[i] < 2;
+      if (this.akin5[i] >= (sess ? 4 : 7) || this.acrowd[i] >= 12) { this.arep[i] = 2; return; }
       if (this.ddrive[i] > 0.1 && this.dmeat[i] > this.dplant[i] && this.akin[i] >= (m.pack > 0 ? 6 : 3)) { this.arep[i] = 3; return; }
-      if (this.alive >= SOFT_CAP && this.rng.next() > (HARD_CAP - this.alive) / (HARD_CAP - SOFT_CAP)) { this.arep[i] = 2.5; return; }
-      this.breed(i, sp, m, fec, c);
+      const cls = this.dclass[i] + (w.land[c] ? 3 : 0), count = this.nClass[cls], soft = CAP_SOFT[cls], hard = CAP_HARD[cls];
+      let landOnly = false;
+      if (count >= soft && this.rng.next() > (hard - count) / (hard - soft)) {
+        // the sea is full, but a shore dweller that can live on land may still seed the land
+        const lc = this.dclass[i] + 3;
+        if (!(sess && m.landOK && !w.land[c] && this.nClass[lc] < CAP_SOFT[lc])) { this.arep[i] = 2.5; return; }
+        landOnly = true;
+      }
+      this.breed(i, sp, m, fec, c, landOnly);
     }
   }
 
-  breed(i, sp, m, fec, c) {
+  breed(i, sp, m, fec, c, landOnly = false) {
     const rng = this.rng, o = i * NG, g = this.genes, w = this.world, tags = this.atag;
     const twins = fec > 0.72 && rng.next() < 0.5;
     const invest = (0.22 + 0.3 * (1 - fec)) * this.dmaxE[i];
-    const auto = this.dphoto[i] + this.dchemo[i] > 0.25;
+    const auto = this.dclass[i] < 2;
     // sex needs a partner within reach; drifting gametes give rooted bodies a longer one
     let mate = this.amate[i], sexual = false;
     if (m.sexual && mate >= 0 && this.asp[mate] === sp.id) {
@@ -778,20 +968,36 @@ export class Sim {
           tmp[q] = v; ttag[q] = id; sp.arisen++; mutant = true;
         }
       }
-      const a = rng.next() * 6.283, far = auto ? 4 + rng.next() * 8 : 0.9;
-      const child = this.addAgent(sp.id, this.ax[i] + Math.cos(a) * far, this.ay[i] + Math.sin(a) * far, tmp, 0, 0, this.agen[i] + 1);
+      let bx = this.ax[i], by = this.ay[i];
+      if (auto) {
+        // spores and seeds scatter; of two landing places the kinder one takes
+        let bestS = 0.55, found = false;
+        const ox = bx, oy = by;
+        bx += rng.range(-1, 1); by += rng.range(-1, 1);
+        for (let t = 0; t < (landOnly ? 4 : 2); t++) {
+          const a = rng.next() * 6.283, far = (4 + rng.next() * 8) * m.reach;
+          const px = clamp(ox + Math.cos(a) * far, -HALF + 1, HALF - 1), py = clamp(oy + Math.sin(a) * far, -HALF + 1, HALF - 1);
+          const pc = w.cellAt(px, py);
+          if (landOnly && !w.land[pc]) continue;
+          const st = this.stressAt(i, pc, m);
+          if (st < bestS) { bestS = st; bx = px; by = py; found = true; }
+        }
+        if (landOnly && !found) { this.arep[i] = 2.5; return; }   // no shore within reach of its spores
+      } else { const a = rng.next() * 6.283; bx += Math.cos(a) * 0.9; by += Math.sin(a) * 0.9; }
+      const child = this.addAgent(sp.id, bx, by, tmp, 0, 0, this.agen[i] + 1);
       if (child < 0) break;
+      this.nClass[this.dclass[child] + (w.land[w.cellAt(bx, by)] ? 3 : 0)]++;
       tags.set(ttag, child * NG); this.asub[child] = this.asub[i];
       this.ae[child] = Math.min(this.dmaxE[child], invest * (twins ? 0.62 : 1) * (m.brood ? 1.3 : 1));
       sp.births++; this.stats.births++;
       // every birth is a draw from the lottery: the lineage's stock of variation grows with it
-      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + DNA_PER_BIRTH * m.dna * (sp.isPlayer ? 1 : 0.72));
-      if (sp.isPlayer) this.emit({ t: 'fx', k: mutant ? 'mutant' : sexual ? 'pair' : 'birth', x: this.ax[child], y: this.ay[child], sp: sp.id });
+      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + DNA_PER_BIRTH * m.dna);
+      if (mutant) this.emit({ t: 'fx', k: 'mutant', x: this.ax[child], y: this.ay[child], sp: sp.id });
     }
     this.ae[i] -= invest * (twins ? 1.24 : 1) * 1.05;
     const metab = 0.6 + g[o + gMETAB] * 0.9;
     let cd = (5 + 9 * (1 - fec)) / (metab * m.repro) * (1 + g[o + gDIET]);
-    if (w.era.land && w.land[c] && !m.amniote) cd *= 1.8;
+    if (w.land[c] && !m.amniote) cd *= 1.8;
     if (m.sexual && !sexual) cd *= 1.5;   // no partner in reach: a slower clonal brood
     this.arep[i] = cd;
     if (sexual) this.arep[mate] = Math.max(this.arep[mate], cd * 0.5);
@@ -801,6 +1007,17 @@ export class Sim {
     const rng = this.rng, sp = this.species[this.asp[i]], m = sp.mods;
     const spj = this.species[this.asp[j]], mj = spj.mods;
     this.acool[i] = 0.55;
+    if (spj.rooted) {
+      // browsing: a mouthful, not a kill, unless there was little left
+      const bite = Math.min(this.ae[j] + 0.01, 7 * this.dm75[i] * (1 - this.ddef[j]));
+      this.ae[j] -= bite; this.ahurt[j] = 0.3; this.acool[i] = 1.1;
+      this.ae[i] = Math.min(this.dmaxE[i], this.ae[i] + bite * this.dplant[i] * (spj.kingdom === 'F' ? 0.7 : 1));
+      if (mj.retaliate > 0) { this.ae[i] -= mj.retaliate * 4 * this.dm75[j]; this.ahurt[i] = 0.25; }
+      if (mj.venom > 0) this.apois[i] += mj.venom * 3 * this.dm75[j];
+      if (this.ae[j] <= 0) { sp.kills++; this.die(j, D_EATEN); }
+      this.astate[i] = ST.IDLE; this.athink[i] = Math.min(this.athink[i], 0.4);
+      return;
+    }
     if (mj.ink && rng.next() < 0.38) {
       this.emit({ t: 'fx', k: 'ink', x: this.ax[j], y: this.ay[j] });
       this.astate[i] = ST.IDLE; this.athink[i] = 0.6;
@@ -817,7 +1034,7 @@ export class Sim {
     this.emit({ t: 'fx', k: 'hit', x: this.ax[j], y: this.ay[j] });
     if (this.ae[j] <= 0) {
       const room = this.dmaxE[i] - this.ae[i];
-      this.ae[i] += Math.min(room, 24 * this.dmass[j] * this.dmeat[i] * (1 - 0.6 * Math.min(1, this.dphoto[j] + this.dchemo[j])));
+      this.ae[i] += Math.min(room, 44 * this.dmass[j] * this.dmeat[i] * (1 - 0.6 * Math.min(1, this.dauto[j])));
       this.acool[i] = 3;
       sp.kills++;
       this.die(j, D_EATEN);
@@ -848,11 +1065,14 @@ export class Sim {
     for (let f = 0; f < this.fn; f++) if (this.falive[f] && Math.hypot(this.fx[f] - x, this.fy[f] - y) < r * 0.8) this.removeFood(f);
   }
 
-  startPlague() {
-    const top = this.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
-    if (!top) return;
-    for (let i = 0; i < this.n; i++) if (this.asp[i] === top.id && this.rng.next() < 0.22) this.adis[i] = 14;
-    this.emit({ t: 'toast', kind: top.isPlayer ? 'bad' : 'info', title: 'Plague', text: `Sickness breaks out among ${top.genus} ${top.epithet}.`, spName: true });
+  // Sickness starts in whatever is living around a point, and spreads from there within each species.
+  startPlague(x, y, r = 13) {
+    let n = 0;
+    for (let i = 0; i < this.n; i++) {
+      if (this.asp[i] < 0 || this.aimm[i] > 0) continue;
+      if ((this.ax[i] - x) ** 2 + (this.ay[i] - y) ** 2 < r * r && this.rng.next() < 0.4) { this.adis[i] = 14; n++; }
+    }
+    return n;
   }
 
   crowdPoint() {
@@ -867,19 +1087,27 @@ export class Sim {
   // ── once a second: bookkeeping, AI evolution, speciation ───────────────
 
   tickSecond(dt) {
-    const sps = this.species;
+    const sps = this.species, w = this.world;
     const sums = sps.map(() => null);
+    const cov = this._cov || (this._cov = new Float32Array(NCELL));
+    cov.fill(0);
+    const nClass = this.nClass; nClass.fill(0);
     for (let i = 0; i < this.n; i++) {
       const s = this.asp[i];
       if (s < 0) continue;
       let arr = sums[s];
-      if (!arr) arr = sums[s] = new Float64Array(NG + 4);
+      if (!arr) arr = sums[s] = new Float64Array(NG + 8);
       const o = i * NG;
       for (let k = 0; k < NG; k++) arr[k] += this.genes[o + k];
       arr[NG] += 1; arr[NG + 1] += this.ax[i]; arr[NG + 2] += this.ay[i]; arr[NG + 3] += this.agen[i];
+      arr[NG + 4] += this.dphoto[i]; arr[NG + 5] += this.dchemo[i]; arr[NG + 6] += this.ddecomp[i];
+      if (this.ddrive[i] > 0.1 && this.dmeat[i] > this.dplant[i]) arr[NG + 7]++;
+      nClass[this.dclass[i] + (w.land[w.cellAt(this.ax[i], this.ay[i])] ? 3 : 0)]++;
+      if (sps[s].kingdom === 'P' && sps[s].rooted) cov[w.cellAt(this.ax[i], this.ay[i])] += 0.5;
     }
+    this.guildPop.fill(0);
     for (const sp of sps) {
-      if (sp.extinctAt >= 0) continue;
+      if (sp.extinctAt >= 0 || sp.id >= sums.length) continue;   // species founded during this tick are counted next time
       const arr = sums[sp.id];
       const pop = arr ? arr[NG] : 0;
       sp.pop = pop;
@@ -887,23 +1115,24 @@ export class Sim {
         for (let k = 0; k < NG; k++) sp.geneMean[k] = arr[k] / pop;
         sp.cx = arr[NG + 1] / pop; sp.cy = arr[NG + 2] / pop; sp.gen = arr[NG + 3] / pop;
         if (pop > sp.peak) sp.peak = pop;
+        // how this species makes its living, read off its members
+        const ph = arr[NG + 4] / pop, ch = arr[NG + 5] / pop, de = arr[NG + 6] / pop;
+        sp.guild = ph + ch + de > 0.25 ? (de > ph + ch ? 2 : ch > ph ? 1 : 0) : arr[NG + 7] > pop * 0.5 ? 4 : 3;
+        this.guildPop[sp.guild] += pop;
       }
       if (sp.mutBoost > 0) sp.mutBoost -= dt;
-      if (sp.refuge > 0) sp.refuge -= dt;
-      if (pop <= 0 && dt > 0) { this.extinct(sp); continue; }
-      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + dt * 0.7 * sp.mods.dna * (sp.isPlayer ? 1 : 0.72));
-      if (!sp.isPlayer && sp.dna >= this.dnaCost(sp)) this.aiEvolve(sp);
+      if (pop <= 0 && dt > 0) { if (!this.hand.some(h => h.sp === sp.id)) this.extinct(sp); continue; }
+      sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + dt * 0.6 * sp.mods.dna);
+      if (dt > 0 && sp.dna >= this.dnaCost(sp)) this.evolve(sp);
     }
     if (this.over) return;
-    const pl = this.player;
-    if (pl && pl.pop > this.stats.peak) this.stats.peak = pl.pop;
-    // once an era, a lineage on the brink digs in
-    if (pl && dt > 0 && pl.pop > 0 && pl.pop <= 8 && this.lastStandEra !== this.eraIdx) {
-      this.lastStandEra = this.eraIdx;
-      pl.refuge = 75;
-      this.applyCard(pl, { type: 'tactic', id: 'boom' });
-      this.applyCard(pl, { type: 'tactic', id: 'adapt' });
-      this.emit({ t: 'toast', kind: 'bad', title: 'On the brink', text: 'A few hardy survivors hold on. This will not happen twice in one era.' });
+    if (this.alive > this.stats.peak) this.stats.peak = this.alive;
+    if (dt > 0) {
+      // the air follows the planet's photosynthesis, a few minutes behind
+      this.photoRate += (this._photo / dt - this.photoRate) * 0.06; this._photo = 0;
+      w.o2 += (0.05 + 0.85 * this.photoRate / (this.photoRate + O2_HALF) - w.o2) * dt / O2_TIME;
+      w.cycle(dt);
+      for (let c = 0; c < NCELL; c++) w.cover[c] += (Math.min(1, cov[c]) - w.cover[c]) * 0.12;
     }
 
     this._histAcc += dt;
@@ -921,30 +1150,6 @@ export class Sim {
     this._subAcc += dt;
     if (this._subAcc >= 5 || dt === 0) { this._subAcc = 0; this.updateSubspecies(dt > 0); }
 
-    const aliveSp = this.aliveSpecies();
-    if (this.time >= this.nextSpeciation && dt > 0) {
-      this.nextSpeciation = this.time + this.rng.range(70, 120);
-      if (aliveSp.length < MAX_SPECIES) {
-        // a subspecies that has already drifted apart is first in line to become a species
-        const subs = [];
-        for (const sp of aliveSp) sp.subs.forEach((sb, k) => { if (k > 0 && !sb.gone && sb.pop >= 8 && this.time - sb.born >= 30) subs.push({ sp, k, w: sb.pop * (0.02 + sb.div) * (sp.isPlayer ? 0.35 : 1) }); });
-        if (subs.length) { const pick = this.rng.weighted(subs, x => x.w); this.speciate(pick.sp, false, pick.k); }
-        else {
-          const cands = aliveSp.filter(s => s.pop >= 34);
-          if (cands.length) this.speciate(this.rng.weighted(cands, s => s.pop * (s.isPlayer ? 0.35 : 1)));
-        }
-      }
-    }
-    // a world with nothing hunting in it does not stay that way for long
-    let hunters = 0;
-    for (let i = 0; i < this.n; i++) if (this.asp[i] >= 0 && this.ddrive[i] > 0.1 && this.dmeat[i] > 0.2) hunters++;
-    this.noHunters = hunters < Math.max(4, this.alive * 0.04) ? (this.noHunters || 0) + dt : 0;
-    if (this.noHunters > 35 && aliveSp.length < MAX_SPECIES) {
-      const cands = aliveSp.filter(s => s.pop >= 30);
-      if (cands.length) { this.noHunters = 0; this.speciate(this.rng.weighted(cands, s => s.pop * (s.isPlayer ? 0.3 : 1)), true); }
-    }
-    const rivals = aliveSp.filter(s => !s.isPlayer).length;
-    if (rivals < 2 && dt > 0 && this.rng.next() < 0.08) this.spawnMigrant(false);
   }
 
   // ── heredity bookkeeping ───────────────────────────────────────────────
@@ -976,14 +1181,14 @@ export class Sim {
           if (!settled) continue;
           const rec = { g: a.g, d: Math.round(a.d * 1000) / 1000, at: this.time, took: this.time - a.t, gens: Math.max(1, Math.round(sp.gen - a.gen)), pop: sp.pop };
           sp.fixedN++; sp.fixed.push(rec); if (sp.fixed.length > 6) sp.fixed.shift();
-          if (sp.isPlayer) this.emit({ t: 'fixed', ...rec });
+          this.emit({ t: 'fixed', sp: sp.id, ...rec });
         } else {
           sp.segregating++;
           if (n >= 2) sp.spread.push({ id, g: a.g, d: a.d, f });
           // the halfway mark: more likely than not to go all the way now
           if (f >= 0.5 && sp.pop >= 8 && !a.hf.includes(sp.id)) {
             a.hf.push(sp.id);
-            if (settled && sp.isPlayer) this.emit({ t: 'sweep', g: a.g, d: a.d, f });
+            if (settled) this.emit({ t: 'sweep', sp: sp.id, g: a.g, d: a.d, f });
           }
         }
       }
@@ -1022,6 +1227,27 @@ export class Sim {
       (gs[k] || (gs[k] = [])).push(i);
     }
     let nSpecies = this.aliveSpecies().length;
+    const basins = this.world.basins();
+    // members of one species that have come to live in different ways (one drifting and absorbing, one
+    // swimming and eating) no longer compete or breed as one: the smaller party is its own species
+    if (live) for (const sp of this.species.slice()) {
+      if (sp.extinctAt >= 0 || sp.plan > 1 || nSpecies >= MAX_SPECIES) continue;
+      const all = [].concat(...(groups[sp.id] || []).filter(Boolean));
+      if (all.length < 30) { sp.nicheAt = 0; continue; }
+      const by = [[], [], []];
+      for (const i of all) by[this.dclass[i]].push(i);
+      const order = [0, 1, 2].sort((a, b) => by[b].length - by[a].length), minor = by[order[1]];
+      if (minor.length < Math.max(10, all.length * 0.15)) { sp.nicheAt = 0; continue; }
+      if (!sp.nicheAt) { sp.nicheAt = this.time; continue; }
+      if (this.time - sp.nicheAt < 25) continue;
+      sp.nicheAt = 0;
+      const set = new Set(minor);
+      if (this.speciate(sp, 0, null, minor)) {
+        nSpecies++;
+        const gs = groups[sp.id];
+        for (let k = 0; k < gs.length; k++) if (gs[k]) gs[k] = gs[k].filter(i => !set.has(i));
+      }
+    }
     for (const sp of this.species) {
       if (sp.extinctAt >= 0) continue;
       const gs = groups[sp.id] || [];
@@ -1032,7 +1258,6 @@ export class Sim {
         if (mem.length) { let x = 0, y = 0; for (const i of mem) { x += this.ax[i]; y += this.ay[i]; } sb.cx = x / mem.length; sb.cy = y / mem.length; }
         else if (k > 0 && !sb.gone) {
           sb.gone = true;
-          if (live && sp.isPlayer) this.emit({ t: 'toast', kind: 'warn', title: 'A subspecies is lost', text: `${sp.genus} ${sp.epithet} ${sb.name} has died out.`, spName: true });
         }
       }
       // if the original stock dies, the largest subspecies simply is the species
@@ -1049,33 +1274,61 @@ export class Sim {
         const dv = this.divergence(base, mem);
         sb.div = dv.d; sb.fst = dv.fst;
         const age = this.time - sb.born;
-        if (age >= 40 && mem.length >= 8 && dv.d >= SPLIT_D && dv.fst >= SPLIT_FST && nSpecies < MAX_SPECIES && sp.pop - mem.length >= 8) {
-          if (this.speciate(sp, false, k)) nSpecies++;
-        } else if (age >= 30 && (dv.d < SUB_D * 0.5 || dv.fst < SUB_FST * 0.35)) {
+        // a physical barrier already stops the two from breeding, so less difference is needed to call them apart
+        const ease = sb.barrier ? BARRIER_EASE : 1;
+        if (age >= 40 && mem.length >= 8 && dv.d >= SPLIT_D * ease && dv.fst >= SPLIT_FST * ease && nSpecies < MAX_SPECIES && sp.pop - mem.length >= 8) {
+          if (this.speciate(sp, k)) nSpecies++;
+        } else if (age >= 30 && (dv.d < SUB_D * 0.5 * ease || dv.fst < SUB_FST * 0.35 * ease)) {
           for (const i of mem) this.asub[i] = 0;
           sb.gone = true; sb.pop = 0;
-          if (sp.isPlayer) this.emit({ t: 'toast', kind: 'info', title: 'A subspecies blends back', text: `${sp.genus} ${sp.epithet} ${sb.name} mixed with the main stock again.`, spName: true });
+          if (sp.pop >= 30) this.emit({ t: 'toast', kind: 'info', title: 'A subspecies blends back', text: `${sp.genus} ${sp.epithet} ${sb.name} mixed with the main stock again.`, spName: true });
         }
       }
       // a new one: two clusters of the main stock that live apart and already differ
       let slot = subs.findIndex((sb, k) => k > 0 && sb.gone);
       if (slot < 0 && subs.length < SUB_MAX) slot = subs.length;
       if (slot < 0 || base.length < 22 || this.time - sp.born < 20 || this.eraTime < 25) continue;
-      const split = this.twoClusters(base);
+      const split = this.basinSplit(sp, base, basins) || this.twoClusters(base);
       if (!split) continue;
       const dv = this.divergence(split.a, split.b);
-      if (dv.fst < SUB_FST || dv.d < SUB_D) continue;
+      const ease = split.barrier ? BARRIER_EASE : 1;
+      if (dv.fst < SUB_FST * ease || dv.d < SUB_D * ease) continue;
       const used = subs.filter(sb => !sb.gone).map(sb => sb.name).concat(sp.epithet);
       const dx = split.bx - split.ax, dy = split.by - split.ay;
       let name = Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? 'borealis' : 'australis') : (dx > 0 ? 'orientalis' : 'occidentalis');
       if (used.includes(name)) name = makeEpithet(rng, used);
       const sb = newSub(name, this.time);
-      sb.pop = split.b.length; sb.cx = split.bx; sb.cy = split.by; sb.div = dv.d; sb.fst = dv.fst;
+      sb.pop = split.b.length; sb.cx = split.bx; sb.cy = split.by; sb.div = dv.d; sb.fst = dv.fst; sb.barrier = !!split.barrier;
       subs[slot] = sb;
       for (const i of split.b) this.asub[i] = slot;
       subs[0].pop = split.a.length;
       this.emit({ t: 'subspecies', sp: sp.id, k: slot, x: sb.cx, y: sb.cy });
     }
+  }
+
+  // A barrier does the splitting: members that live in two bodies of water (or on two landmasses) with no
+  // way between them are two populations, however close together they sit.
+  basinSplit(sp, mem, basins) {
+    if (sp.mods.flight) return null;
+    const w = this.world, wantLand = sp.mods.landOK ? 1 : 0;
+    if (wantLand && sp.geneMean[gHAB] < 0.6) return null;   // amphibious: the shoreline is no barrier
+    const by = new Map();
+    for (const i of mem) {
+      const c = w.cellAt(this.ax[i], this.ay[i]);
+      if (w.land[c] !== wantLand) continue;
+      const b = basins[c];
+      let l = by.get(b); if (!l) by.set(b, l = []);
+      l.push(i);
+    }
+    if (by.size < 2) return null;
+    const lists = [...by.values()].sort((p, q) => q.length - p.length);
+    const b = lists[1];
+    if (b.length < Math.max(6, mem.length * 0.12)) return null;
+    const inB = new Set(b), a = mem.filter(i => !inB.has(i));
+    let ax = 0, ay = 0, bx = 0, byy = 0;
+    for (const i of a) { ax += this.ax[i]; ay += this.ay[i]; }
+    for (const i of b) { bx += this.ax[i]; byy += this.ay[i]; }
+    return { a, b, ax: ax / a.length, ay: ay / a.length, bx: bx / b.length, by: byy / b.length, barrier: true };
   }
 
   // Split a list of agents into two spatial clusters; null unless they are clearly separate.
@@ -1108,245 +1361,126 @@ export class Sim {
   extinct(sp) {
     sp.extinctAt = this.time; sp.pop = 0;
     this.stats.extinctions++;
-    if (sp.isPlayer) {
-      const heirs = this.aliveSpecies().filter(s => s.lineage === sp.lineage && s.pop > 0).sort((a, b) => b.pop - a.pop);
-      if (heirs.length) {
-        const h = heirs[0];
-        sp.isPlayer = false; h.isPlayer = true; this.playerIdx = h.id;
-        h.dna = Math.max(h.dna, sp.dna); h.cards = Math.max(h.cards, sp.cards);
-        this.stats.heirs++; this.draft = null;
-        this.emit({ t: 'heir', from: sp.id, to: h.id });
-      } else {
-        this.over = true;
-        this.emit({ t: 'gameover' });
-      }
-    } else {
-      this.emit({ t: 'toast', kind: 'info', title: 'Extinction', text: `† ${sp.genus} ${sp.epithet} has died out.`, spName: true });
-    }
+    this.emit({ t: 'extinct', sp: sp.id });
+    // the only ending there is: nothing left alive
+    if (!this.aliveSpecies().length && !this.hand.length) { this.over = true; this.emit({ t: 'gameover' }); }
   }
 
-  aiEvolve(sp) {
+  // A lineage's stock of variation has thrown up something new. Nobody chooses it. Usually it is a
+  // trait: either it sweeps the species, or the few that carry it bud off as a new form and selection
+  // decides between old and new. Now and then it is a new body plan.
+  evolve(sp) {
+    const rng = this.rng;
     sp.dna -= this.dnaCost(sp);
     sp.cards++;
-    const cards = draftCards(this.rng, sp, this.eraIdx, false, 3);
-    // rivals favour real innovations, and fix what is killing them
-    let envDeaths = 0, all = 0;
-    for (let k = 0; k < sp.deaths.length; k++) { all += sp.deaths[k]; if (k >= 4 && k <= 9) envDeaths += sp.deaths[k]; }
-    const card = this.rng.weighted(cards, c => c.id === 'sex' ? 9 : c.type === 'trait' ? 4 : c.id === 'adapt' ? (envDeaths > all * 0.3 ? 8 : 1) : c.id === 'steal' ? 2 : 1.4);
-    this.applyCard(sp, card);
-    if (card.type === 'trait') this.emit({ t: 'rivalTrait', sp: sp.id, name: card.name });
-  }
-
-  applyCard(sp, card) {
-    const rng = this.rng;
-    if (card.type === 'trait') { this.addTrait(sp, card.id); return; }
-    if (card.type === 'shift') {
-      const k = GI[card.gene];
-      for (let i = 0; i < this.n; i++) if (this.asp[i] === sp.id) {
-        this.genes[i * NG + k] = clamp(this.genes[i * NG + k] + card.dir * card.amt, 0, 1);
-        this.derive(i);
-      }
+    const ks = keystoneFor(sp);
+    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && sp.pop >= 12 && tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED
+      && (!ks.req || ks.req.every(r => sp.traits.includes(r))) && rng.chance(0.6)) {
+      // the leap is made by a few; the old form lives on beside them
+      const bud = sp.budded || (sp.budded = {});
+      if (this.time - (bud[ks.id] ?? -1e9) < 420) return;   // its daughters already made this leap; the old form stays what it is for a long while
+      if (sp.pop >= 22 && this.aliveSpecies().length < MAX_SPECIES && this.speciate(sp, 0, ks.id)) { bud[ks.id] = this.time; return; }   // a new kind of body always finds room
+      if (rng.chance(0.5)) { this.addTrait(sp, ks.id); this.emit({ t: 'trait', sp: sp.id, id: ks.id, name: ks.name, leap: true }); }
       return;
     }
-    if (card.type === 'keystone') { this.advanceEra(); return; }
-    if (card.id === 'boom') {
-      const members = [];
-      for (let i = 0; i < this.n; i++) if (this.asp[i] === sp.id) members.push(i);
-      for (let k = 0; k < 12 && members.length; k++) {
-        const p = rng.pick(members);
-        const ch = this.addAgent(sp.id, this.ax[p] + rng.range(-1.5, 1.5), this.ay[p] + rng.range(-1.5, 1.5), this.genes, p * NG, 0.6, this.agen[p] + 1);
-        if (ch >= 0) { this.atag.copyWithin(ch * NG, p * NG, p * NG + NG); this.asub[ch] = this.asub[p]; }
-        if (ch >= 0 && sp.isPlayer) this.emit({ t: 'fx', k: 'birth', x: this.ax[ch], y: this.ay[ch], sp: sp.id });
-      }
-    } else if (card.id === 'mutagen') sp.mutBoost = 100;
-    else if (card.id === 'refuge') sp.refuge = 70;
-    else if (card.id === 'steal') {
-      const have = new Set(sp.traits), opts = [];
-      for (const o of this.aliveSpecies()) if (o !== sp) for (const t of o.traits) {
-        const def = TRAIT_BY_ID[t];
-        if (!have.has(t) && def.cat !== 'keystone' && def.era <= sp.plan && !def.aiOnly && !(def.excl && def.excl.some(x => have.has(x)))) opts.push(t);
-      }
-      const pool = opts.length ? opts : eligibleTraits(sp, this.eraIdx, sp.isPlayer).map(t => t.id);
-      if (pool.length) {
-        const id = rng.pick(pool);
-        this.addTrait(sp, id);
-        if (sp.isPlayer) this.emit({ t: 'toast', kind: 'good', title: 'Borrowed genes', text: `Your lineage acquired ${TRAIT_BY_ID[id].name}.` });
-      }
-    } else if (card.id === 'adapt') {
-      const tmp = new Float32Array(NG);
-      for (let i = 0; i < this.n; i++) if (this.asp[i] === sp.id) {
-        const o = i * NG;
-        tmp.set(this.genes.subarray(o, o + NG));
-        this.adaptGenome(tmp, this.world.cellAt(this.ax[i], this.ay[i]), 0.65, sp.mods);
-        this.genes.set(tmp, o);
-        this.derive(i);
-      }
+    const bud = sp.budded || (sp.budded = {});
+    const pool = eligibleTraits(sp).filter(t => this.time - (bud[t.id] ?? -1e9) > 300);
+    if (pool.length && rng.next() < 0.85) {
+      const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? (sp.plan >= 1 ? 8 : 3) : 1) / x.rarity);
+      if (!t.final && t.id !== 'sex' && sp.pop >= 26 && this.roomFor(sp) && rng.chance(0.35) && this.speciate(sp, 0, t.id)) { bud[t.id] = this.time; return; }
+      this.addTrait(sp, t.id);
+      this.emit({ t: 'trait', sp: sp.id, id: t.id, name: t.name });
+      if (t.final && !this.won) { this.won = true; this.emit({ t: 'win', sp: sp.id }); }
+      return;
     }
+    // otherwise a burst of copying errors or, among simple cells, a gene picked up from a neighbour
+    if (sp.plan <= 1 && rng.chance(0.5)) this.borrowGene(sp); else sp.mutBoost = 100;
   }
 
-  // Player draft: generated once and kept until a card is taken.
-  getDraft() {
-    const sp = this.player;
-    if (!this.draft) {
-      this.draft = { cards: draftCards(this.rng, sp, this.eraIdx, true, 3), rerolls: 1 };
+  borrowGene(sp) {
+    const have = new Set(sp.traits), opts = [];
+    for (const o of this.aliveSpecies()) if (o !== sp) for (const t of o.traits) {
+      const def = TRAIT_BY_ID[t];
+      if (!have.has(t) && def.cat !== 'keystone' && def.era <= sp.plan && (!def.k || def.k.includes(sp.kingdom)) && !(def.req && !def.req.every(x => have.has(x))) && !(def.excl && def.excl.some(x => have.has(x)))) opts.push(t);
     }
-    this.draft.keystone = keystoneCard(sp, this.eraIdx);
-    return this.draft;
-  }
-  canEvolve() { const sp = this.player; return !!sp && !this.over && sp.dna >= this.dnaCost(sp); }
-  reroll() {
-    if (!this.draft || this.draft.rerolls <= 0) return;
-    const left = this.draft.rerolls - 1;
-    this.draft = null; this.getDraft(); this.draft.rerolls = left;
-  }
-  pickCard(card) {
-    const sp = this.player;
-    if (!this.canEvolve()) return false;
-    sp.dna -= this.dnaCost(sp);
-    sp.cards++; this.stats.cards++;
-    this.draft = null;
-    const final = card.type === 'trait' && TRAIT_BY_ID[card.id] && TRAIT_BY_ID[card.id].final;
-    this.applyCard(sp, card);
-    if (final && !this.won) { this.won = true; this.emit({ t: 'win' }); }
-    return true;
+    if (!opts.length) { sp.mutBoost = 100; return; }
+    const id = this.rng.pick(opts);
+    this.addTrait(sp, id);
+    this.emit({ t: 'trait', sp: sp.id, id, name: TRAIT_BY_ID[id].name, borrowed: true });
   }
 
-  setBeacon(x, y, mode) { this.beacon = { x, y, mode, ttl: mode === 1 ? 5 : 9, r: mode === 1 ? 16 : 42 }; }
-
-  // A daughter species buds off: either a whole subspecies that has drifted far enough (fromSub), or
-  // failing that a neighbourhood of the parent population.
-  speciate(parent, predator = false, fromSub = 0) {
+  // A daughter species buds off: a whole subspecies that has drifted far enough (fromSub), or the few
+  // carriers of a new trait, who start out as neighbours of the first one to have it.
+  speciate(parent, fromSub = 0, traitId = null, list = null) {
     const rng = this.rng;
-    let members = [];
-    for (let i = 0; i < this.n; i++) if (this.asp[i] === parent.id && (!fromSub || this.asub[i] === fromSub)) members.push(i);
+    let members = list || [];
+    if (!list) for (let i = 0; i < this.n; i++) if (this.asp[i] === parent.id && (!fromSub || this.asub[i] === fromSub)) members.push(i);
     const sub = fromSub ? parent.subs[fromSub] : null;
-    if (members.length < (sub ? 4 : 20)) return null;
+    if (members.length < (sub || list ? 4 : 20)) return null;
     const seed = rng.pick(members);
     let sx = this.ax[seed], sy = this.ay[seed];
     if (sub) { sx = sub.cx; sy = sub.cy; }
     members.sort((a, b) => ((this.ax[a] - sx) ** 2 + (this.ay[a] - sy) ** 2) - ((this.ax[b] - sx) ** 2 + (this.ay[b] - sy) ** 2));
-    const take = sub ? members.length : predator ? Math.min(12, Math.floor(members.length * 0.2)) : Math.min(42, Math.max(10, Math.floor(members.length * (parent.isPlayer ? 0.25 : 0.35))));
+    const take = sub || list ? members.length : Math.min(16, Math.max(6, Math.floor(members.length * 0.18)));
     const sibs = this.species.filter(s => s.genus === parent.genus).map(s => s.epithet);
     const sp = this.createSpecies({
-      genus: parent.genus, epithet: sub && !sibs.includes(sub.name) ? sub.name : makeEpithet(rng, sibs), hue: (parent.hue + (rng.chance(0.5) ? 1 : -1) * rng.range(0.1, 0.28) + 1) % 1,
-      traits: parent.traits, plan: parent.plan, parent: parent.id, lineage: parent.lineage,
+      genus: parent.genus, epithet: sub && !sibs.includes(sub.name) ? sub.name : makeEpithet(rng, sibs), hue: this.pickHue(parent.kingdom, parent.hue),
+      traits: parent.traits, plan: parent.plan, parent: parent.id, lineage: parent.lineage, kingdom: parent.kingdom, guild: parent.guild,
     });
-    sp.cards = parent.cards; sp.dna = rng.range(0, 20);
-    // a founding difference: one new trait and a shove along a few genes
-    const opts = eligibleTraits(sp, this.eraIdx, false);
-    if (opts.length) this.addTrait(sp, rng.pick(opts).id);
+    sp.cards = parent.cards; sp.dna = rng.range(0, 20); sp.planAt = parent.planAt;
+    // the founders' genes are already their own; a subspecies arrives as it is, trait founders with a shove
     const shifts = [];
-    const shiftable = [gSIZE, gSPEED, gDIET, gAGGRO, gARMOR, gWEAPON, gFEC, gSOC, gMETAB, gSENSE, gTHERMO, gHAB];
-    if (predator) shifts.push([gDIET, 0.55], [gAGGRO, 0.4], [gWEAPON, 0.3], [gSIZE, 0.18], [gSPEED, 0.15], [gSENSE, 0.15], [gPHOTO, -0.5], [gCHEMO, -0.5], [gFEC, -0.15]);
-    else for (let k = 0; k < (sub ? 1 : 3); k++) shifts.push([rng.pick(shiftable), rng.range(0.12, 0.25) * (rng.chance(0.5) ? 1 : -1)]);
+    const shiftable = [gSIZE, gSPEED, gDIET, gAGGRO, gARMOR, gWEAPON, gFEC, gSOC, gMETAB, gSENSE, gTHERMO, gHAB, gLONG, gCAMO];
+    if (!sub && !list) {
+      // an empty way of making a living pulls: with nothing hunting, or nothing rotting the dead, the
+      // founders that lean that way are the ones with room to found something
+      const gp = this.guildPop, mobile = parent.guild === 3 && parent.kingdom !== 'P' && parent.kingdom !== 'F';
+      if (mobile && gp[4] < 8 && gp[3] > 70 && rng.chance(0.6)) shifts.push([gDIET, 0.4], [gAGGRO, 0.25], [gWEAPON, 0.25], [gSPEED, 0.1]);
+      else if (parent.kingdom === 'M' && parent.guild <= 1 && gp[2] < 8 && rng.chance(0.6)) shifts.push([gDECOMP, 0.7], [gPHOTO, -0.6], [gCHEMO, -0.6]);
+      else if (parent.kingdom === 'M' && parent.guild <= 2 && gp[3] + gp[4] < 8 && rng.chance(0.6)) shifts.push([gPHOTO, -0.8], [gCHEMO, -0.8], [gDECOMP, -0.8], [gSPEED, 0.25], [gSENSE, 0.2], [gDIET, -0.3]);
+      else for (let k = 0; k < 4; k++) shifts.push([rng.pick(shiftable), rng.range(0.12, 0.3) * (rng.chance(0.5) ? 1 : -1)]);
+    }
     for (let q = 0; q < take; q++) {
       const i = members[q];
       parent.pop--; sp.pop++;
       this.asp[i] = sp.id; this.asub[i] = 0;
       for (const [k, d] of shifts) this.genes[i * NG + k] = clamp(this.genes[i * NG + k] + d, 0, 1);
-      this.derive(i);
       this.astate[i] = ST.IDLE; this.atgt[i] = -1;
     }
     if (sub) { sub.gone = true; sub.pop = 0; }
-    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, predator, fromSub: sub ? sub.name : '' });
+    const def = traitId ? TRAIT_BY_ID[traitId] : null;
+    if (def) this.addTrait(sp, traitId);
+    else { sp.geomVersion++; for (let q = 0; q < take; q++) this.derive(members[q]); }
+    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, fromSub: sub ? sub.name : '', trait: def ? def.name : '', leap: !!(def && def.plan), niche: !!list });
     return sp;
   }
 
-  spawnMigrant(announce) {
-    if (this.aliveSpecies().length >= MAX_SPECIES) return null;
-    const rng = this.rng, era = this.eraIdx;
-    const arch = rng.pick(ARCHETYPES);
-    let plan = Math.min(era, 4);
-    if (era >= 3 && rng.chance(0.4)) plan = 2;
-    const traits = [];
-    for (let k = 0; k < Math.min(plan, 4); k++) traits.push(KEYSTONES[k].id);
-    if (plan === 2 && traits.length > 2) traits.length = 2;
-    if (era < 2) traits.push(...arch.traits);
-    if (plan >= 2 || (era === 1 && rng.chance(0.5))) traits.push('sex');
-    const sp = this.createSpecies({ genus: makeGenus(rng), epithet: makeEpithet(rng), hue: rng.next(), traits, plan });
-    const target = Math.max(2, Math.round(this.player ? this.player.traits.length * rng.range(0.6, 1.0) : 3));
-    for (let k = sp.traits.length; k < target; k++) {
-      const opts = eligibleTraits(sp, era, false);
+  // Strangers from beyond the edge of the map: one more species, of a kind the age allows.
+  spawnMigrant(announce, at = null) {
+    if (this.aliveSpecies().length >= MAX_SPECIES || this.over) return null;
+    const rng = this.rng, w = this.world;
+    const guild = rng.int(ARCHETYPES.length), arch = ARCHETYPES[guild];
+    const plan = guild === 1 ? 0 : Math.max(0, this.eraIdx - rng.int(2));
+    const kingdom = plan === 0 ? 'M' : kingdomForGuild(guild);
+    const traits = arch.traits.slice();
+    if (plan >= 2 || rng.chance(0.4)) traits.push('sex');
+    for (let k = 0; k < plan; k++) traits.push(KEYSTONES[kingdom][k].id);
+    const sp = this.createSpecies({ genus: makeGenus(rng), epithet: makeEpithet(rng), hue: this.pickHue(kingdom), traits, plan, kingdom, guild });
+    for (let k = 0; k < 2 + plan; k++) {
+      const opts = eligibleTraits(sp);
       if (!opts.length) break;
       this.addTrait(sp, rng.pick(opts).id);
     }
-    sp.cards = this.player ? Math.floor(this.player.cards * 0.8) : 0;
+    sp.cards = 2 + plan * 3;
     const spec = { ...arch.genes };
-    if (era >= 2) { spec.photo = 0.05; spec.chemo = Math.min(spec.chemo || 0.05, 0.3); spec.speed = Math.max(spec.speed, 0.45); if (spec.diet < 0.3) spec.diet = 0.12; }
-    if (era >= 3) spec.habitat = sp.mods.landOK ? rng.range(0.5, 0.9) : 0.2;
+    if (sp.mods.landOK) spec.habitat = rng.range(0.6, 0.85);
     for (const k of ['size', 'speed', 'armor', 'weapon', 'fecund', 'social', 'sense']) spec[k] = clamp((spec[k] ?? BASE_GENES[k]) + rng.range(-0.15, 0.2), 0.05, 0.95);
     const genome = this.makeGenome(spec, sp);
-    // arrive at an edge
-    const home = this.findHome(genome, sp.mods, this.aliveSpecies().filter(s => s.cx !== undefined).map(s => ({ x: s.cx, y: s.cy })));
+    let home = this.findHome(genome, sp.mods, this.aliveSpecies().filter(s => s.cx !== undefined).map(s => ({ x: s.cx, y: s.cy })));
+    if (at) { const c = w.cellAt(at.x, at.y); if (!(w.land[c] && !sp.mods.landOK)) home = { x: at.x, y: at.y, c }; }
     this.seedSpecies(sp, genome, 16, home, 6);
-    if (announce !== false) this.emit({ t: 'toast', kind: 'info', title: 'Newcomers', text: `${sp.genus} ${sp.epithet} has arrived.`, x: home.x, y: home.y, spName: true });
+    if (announce !== false) this.emit({ t: 'newcomer', sp: sp.id, x: home.x, y: home.y });
     return sp;
-  }
-
-  // ── era change ─────────────────────────────────────────────────────────
-
-  advanceEra() {
-    if (this.eraIdx >= ERAS.length - 1) return;
-    const from = this.eraIdx, rng = this.rng;
-    const key = KEYSTONES[from].id;
-    const survivors = this.aliveSpecies();
-    // sample each survivor's gene pool before the old world is thrown away
-    const pools = new Map();
-    for (const sp of survivors) pools.set(sp.id, []);
-    for (let i = 0; i < this.n; i++) {
-      const s = this.asp[i];
-      if (s < 0) continue;
-      const pool = pools.get(s);
-      if (pool.length < 50) { const gnm = this.genes.slice(i * NG, i * NG + NG); gnm.tags = this.atag.slice(i * NG, i * NG + NG); gnm.gen = this.agen[i]; pool.push(gnm); }
-    }
-    const pops = survivors.map(sp => sp.pop);
-    // clear the board
-    this.asp.fill(-1); this.n = 0; this.alive = 0; this.free.length = 0;
-    this.falive.fill(0); this.fn = 0; this.fcount = 0; this.ffree.length = 0; this.foodVersion++;
-    this.pending.length = 0; this.beacon = null; this.draft = null;
-
-    this.eraIdx = from + 1;
-    this.eraTime = 0;
-    this.world = new World(this.worldSeed(this.eraIdx), this.eraIdx);
-    for (const sp of survivors) {
-      sp.pop = 0;
-      const gets = sp.isPlayer || from < 2 || (sp.plan >= from && rng.chance(0.6));
-      if (from === 1 && !sp.traits.includes('sex')) sp.traits.push('sex');   // no animal body plan without it
-      if (gets) this.addTrait(sp, key);
-      else sp.mods = aggregateMods(sp.traits);
-      sp.subs = [newSub('', this.time)]; sp.spread.length = 0;
-      sp.hist.length = 0; sp.deaths.fill(0);
-    }
-    const total = pops.reduce((a, p) => a + Math.sqrt(p), 0) || 1;
-    const homes = [];
-    survivors.forEach((sp, idx) => {
-      const pool = pools.get(sp.id);
-      if (!pool.length) return;
-      const count = Math.max(sp.isPlayer ? 22 : 10, Math.round(150 * Math.sqrt(pops[idx]) / total));
-      const proto = pool[0].slice();
-      if (from === 2) for (const gnm of pool) gnm[gHAB] = sp.mods.landOK ? rng.range(0.35, 0.6) : gnm[gHAB] * 0.3;
-      if (from === 2) proto[gHAB] = sp.mods.landOK ? 0.5 : 0.15;
-      const home = this.findHome(proto, sp.mods, homes);
-      homes.push(home);
-      const tmp = new Float32Array(NG);
-      for (let k = 0; k < count; k++) {
-        const src = rng.pick(pool);
-        tmp.set(src);
-        const a = rng.range(0, 6.283), r = Math.sqrt(rng.next()) * 8;
-        let x = home.x + Math.cos(a) * r, y = home.y + Math.sin(a) * r;
-        let c = this.world.cellAt(x, y);
-        if (this.world.land[c] && !sp.mods.landOK && !sp.mods.flight) { x = home.x; y = home.y; c = home.c; }
-        this.adaptGenome(tmp, c, 0.75, sp.mods);
-        const i = this.addAgent(sp.id, x, y, tmp, 0, rng.range(0.55, 0.8), src.gen + 1);
-        if (i >= 0) { this.aage[i] = rng.range(0, 15); this.atag.set(src.tags, i * NG); }
-      }
-    });
-    for (let k = 0; k < 300; k++) this.spawnPlant();
-    this.nextEvent = this.time + 50;
-    this.nextSpeciation = this.time + 60;
-    this.spawnMigrant(false);
-    this.tickSecond(0);
-    this.emit({ t: 'era', idx: this.eraIdx });
   }
 
   // Deep-time clock for the HUD, in millions of years ago.
@@ -1372,9 +1506,10 @@ export class Sim {
     const food = [];
     for (let f = 0; f < this.fn; f++) if (this.falive[f]) food.push(r2(this.fx[f]), r2(this.fy[f]), this.ftype[f], r2(this.fval[f]), r2(this.fttl[f]));
     return {
-      v: 2, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s, playerIdx: this.playerIdx,
+      v: 4, quiet: !!this.quiet, dial: this.dial, dialTarget: this.dialTarget, strikeAt: this.strikeAt, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s,
+      hand: this.hand, photoRate: this.photoRate,
       over: this.over, won: this.won, stats: this.stats, nextEvent: this.nextEvent, nextSpeciation: this.nextSpeciation,
-      lastStandEra: this.lastStandEra, lastEvent: this.lastEvent, pending: this.pending, draft: this.draft, uid: this.uid,
+      lastEvent: this.lastEvent, pending: this.pending, uid: this.uid,
       species: this.species.map(s => ({ ...s, mods: undefined })),
       world: this.world.dynamicState(),
       a: { sp: col(this.asp, v => v), x: col(this.ax), y: col(this.ay), h: col(this.ah), e: col(this.ae), age: col(this.aage), gen: col(this.agen, v => v), dis: col(this.adis), imm: col(this.aimm), sub: col(this.asub, v => v), genes, tags },
@@ -1383,18 +1518,16 @@ export class Sim {
   }
 
   static deserialize(d) {
+    if (d.v !== 4) throw new Error('save from an older version');
     const sim = new Sim({ seed: d.seed, era: d.era, blank: true });
-    sim.time = d.time; sim.eraTime = d.eraTime; sim.rng.s = d.rng >>> 0; sim.playerIdx = d.playerIdx;
+    sim.time = d.time; sim.eraTime = d.eraTime; sim.rng.s = d.rng >>> 0; sim.hand = d.hand || []; sim.photoRate = d.photoRate || 0;
     sim.over = d.over; sim.won = d.won; sim.stats = d.stats; sim.nextEvent = d.nextEvent; sim.nextSpeciation = d.nextSpeciation;
-    sim.lastEvent = d.lastEvent; sim.lastStandEra = d.lastStandEra ?? -1; sim.pending = d.pending || []; sim.draft = d.draft || null; sim.uid = d.uid || 1;
+    sim.lastEvent = d.lastEvent; sim.pending = d.pending || []; sim.uid = d.uid || 1;
+    for (const k of DIALS) { sim.dial[k] = (d.dial && d.dial[k]) || 0; sim.dialTarget[k] = (d.dialTarget && d.dialTarget[k]) || 0; }
+    sim.strikeAt = d.strikeAt || 0; sim.world.dial = sim.dial; sim.quiet = !!d.quiet;
     sim.world.restoreDynamic(d.world || {});
     sim.alleles = d.alleles || {}; sim.alleleSeq = d.alleleSeq || 1;
-    sim.species = d.species.map(s => {
-      const sp = { subs: [newSub('', s.born || 0)], arisen: 0, fixedN: 0, fixed: [], spread: [], segregating: 0, gen: 1, ...s, pop: 0 };
-      if (!(d.v >= 2) && sp.plan >= 2 && !sp.traits.includes('sex')) sp.traits = sp.traits.concat('sex');   // saves from before sex was a trait
-      sp.mods = aggregateMods(sp.traits);
-      return sp;
-    });
+    sim.species = d.species.map(s => { const sp = { ...s, pop: 0 }; sp.mods = aggregateMods(sp.traits); return sp; });
     const a = d.a, tmp = new Float32Array(NG);
     for (let q = 0; q < a.sp.length; q++) {
       for (let k = 0; k < NG; k++) tmp[k] = a.genes[q * NG + k];

@@ -5,11 +5,11 @@ import * as THREE from '../../vendor/three.module.min.js';
 import { WORLD, HALF, G, CELL, NCELL } from '../sim/world.js';
 import { MAXA, MAXF } from '../sim/sim.js';
 import { NG, GI } from '../sim/genes.js';
-import { buildBody, PLAN_SCALE, PLAN_LIFT } from './bodies.js';
+import { buildBody, PLAN_SCALE, ROOTED_SCALE } from './bodies.js';
 
 const gHUE = GI.hue, gLONG = GI.longevity;
 const PITCH = 0.98; // radians above the horizon
-const NSPOT = 14;
+const NSPOT = 18;
 
 // Per-era look. Colours are display-space rgb.
 const THEMES = [
@@ -28,7 +28,8 @@ export const LENSES = [
   { k: 'oxy', n: 'Oxygen', gene: 'aerobic', lo: 'none', hi: 'rich', ramp: [[0.3, 0.05, 0.05], [0.25, 0.4, 0.5], [0.6, 1.0, 1.0]] },
   { k: 'salt', n: 'Salt and dryness', gene: 'osmo', lo: 'fresh, humid', hi: 'salty, arid', ramp: [[0.05, 0.35, 0.4], [0.5, 0.6, 0.5], [0.98, 0.92, 0.75]] },
   { k: 'uv', n: 'Ultraviolet', gene: 'uvRes', lo: 'dark', hi: 'harsh', ramp: [[0.03, 0.03, 0.08], [0.45, 0.2, 0.8], [1.0, 0.9, 1.0]] },
-  { k: 'fert', n: 'Fertility', lo: 'barren', hi: 'lush', ramp: [[0.22, 0.14, 0.1], [0.4, 0.5, 0.15], [0.3, 0.95, 0.3]] },
+  { k: 'nutr', n: 'Nutrients', scale: 0.8, lo: 'stripped', hi: 'rich', ramp: [[0.22, 0.14, 0.1], [0.4, 0.5, 0.15], [0.3, 0.95, 0.3]] },
+  { k: 'detr', n: 'Dead matter', scale: 8, lo: 'clean', hi: 'thick', ramp: [[0.06, 0.07, 0.1], [0.45, 0.3, 0.16], [0.95, 0.8, 0.5]] },
   { k: 'minerals', n: 'Minerals', gene: 'chemo', lo: 'none', hi: 'vent', ramp: [[0.05, 0.06, 0.1], [0.6, 0.3, 0.1], [1.0, 0.85, 0.3]] },
 ];
 
@@ -195,13 +196,15 @@ function hsl(h, s, l, out, o) {
   out[o] = f(0); out[o + 1] = f(8); out[o + 2] = f(4);
 }
 
+// Each species has its own depth of colour as well as its own hue.
+const toneS = sp => 0.48 + ((sp.id * 0.37) % 1) * 0.36, toneL = sp => 0.45 + ((sp.id * 0.61) % 1) * 0.17;
 export function speciesColor(sp, out = [0, 0, 0]) {
-  hsl(sp.hue, sp.isPlayer ? 0.8 : 0.62, sp.isPlayer ? 0.62 : 0.55, out, 0);
+  hsl(sp.hue, toneS(sp), toneL(sp) + 0.04, out, 0);
   return out;
 }
 export function subCss(sp, k) {
   const c = [0, 0, 0];
-  hsl(sp.hue + SUB_HUE[k & 3], sp.isPlayer ? 0.8 : 0.62, Math.min(0.8, (sp.isPlayer ? 0.6 : 0.52) * SUB_LIGHT[k & 3]), c, 0);
+  hsl(sp.hue + SUB_HUE[k & 3], toneS(sp), Math.min(0.8, toneL(sp) * SUB_LIGHT[k & 3]), c, 0);
   return `rgb(${Math.round(Math.min(1, c[0]) * 255)},${Math.round(Math.min(1, c[1]) * 255)},${Math.round(Math.min(1, c[2]) * 255)})`;
 }
 export function speciesCss(sp) {
@@ -282,15 +285,6 @@ export class View {
     this.scene.add(this.food);
     this._foodVersion = -1;
 
-    // glow discs under the player's kind
-    this.glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-      vertexShader: GLOW_VERT, fragmentShader: GLOW_FRAG, transparent: true, depthWrite: false, blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-    }), MAXA);
-    this.glow.frustumCulled = false; this.glow.renderOrder = 1;
-    this.glow.setColorAt(0, new THREE.Color(1, 1, 1));
-    this.scene.add(this.glow);
-
     // particles
     const PN = this.PN = 420;
     const pg = new THREE.BufferGeometry();
@@ -317,10 +311,8 @@ export class View {
     this.snow.frustumCulled = false; this.snow.renderOrder = 3;
     this.scene.add(this.snow);
 
-    // beacon beam, selection ring, meteor
-    this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.6, 16, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0x5ee6d0, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-    this.beam.visible = false; this.beam.renderOrder = 3;
-    this.scene.add(this.beam);
+    // selection ring, meteor
+    this.brush = null;     // { x, y, r, col: [r, g, b] } while a world tool is aimed
     this.selRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 6, 28).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false }));
     this.selRing.visible = false; this.selRing.renderOrder = 5;
     this.scene.add(this.selRing);
@@ -367,39 +359,36 @@ export class View {
 
   syncWorld(force) {
     const sim = this.sim, w = sim.world;
-    if (this._world !== w || force) {
-      this._world = w; this._wv = -1; this._sea = 99; this._foodVersion = -1;
+    if (this._world !== w || force) { this._world = w; this._wv = -1; this._sea = 99; this._ev = -1; this._era = -1; this._foodVersion = -1; this._paintAt = 0; }
+    if (this._era !== w.eraIdx) {
+      // a new age changes the light, not the planet
+      this._era = w.eraIdx; this._wv = -1;
       const th = this.theme = THEMES[w.eraIdx];
       const s = this.shared;
       s.uFogCol.value.set(th.fog[0], th.fog[1], th.fog[2]);
       s.uFogD.value = th.fogD;
       s.uLightCol.value.set(th.light[0], th.light[1], th.light[2]);
       s.uAmb.value.set(th.amb[0], th.amb[1], th.amb[2]);
-      s.uLand.value = w.era.land ? 1 : 0;
+      s.uLand.value = 1;
       s.uWater.value.set(th.deep[0] * 1.6, th.deep[1] * 1.6, th.deep[2] * 1.5);
       s.uDeep.value.set(th.deep[0] * 0.85, th.deep[1] * 0.85, th.deep[2] * 0.85);
       this.scene.background = new THREE.Color().setRGB(th.fog[0], th.fog[1], th.fog[2], THREE.SRGBColorSpace);
-      this.water.visible = w.era.land;
       this.snowU.uCol.value.set(th.snow[0], th.snow[1], th.snow[2]);
-      this.snow.visible = true;
-      this.planeY = w.era.land ? 0 : -3;
-      this._plane.constant = -this.planeY;
-      this.target.y = this.planeY;
+      this.planeY = 0;
+      this._plane.constant = 0;
+      this.target.y = 0;
       for (const rec of this.recs.values()) rec.mesh.material.uniforms.uRim.value = th.rim * (rec.plan < 2 ? 1 : 0.6);
     }
     const sea = w.seaLevel();
-    if (Math.abs(sea - this._sea) > 0.004) {
-      this._sea = sea;
+    if (Math.abs(sea - this._sea) > 0.004 || this._ev !== w.elevVersion) {
+      this._sea = sea; this._ev = w.elevVersion; this._wv = -1;
       const pos = this.terrainGeo.attributes.position;
-      for (let i = 0; i < NCELL; i++) {
-        // PlaneGeometry rows run from +z to -z after rotation; flip to match grid rows
-        const cx = i % G, cy = (i / G) | 0;
-        pos.setY(cy * G + cx, w.elevToY(w.elev[cy * G + cx]));
-      }
+      for (let i = 0; i < NCELL; i++) pos.setY(i, w.elevToY(w.elev[i]));
       pos.needsUpdate = true;
     }
-    if (this._wv !== w.version || this._lensDirty) {
-      this._wv = w.version; this._lensDirty = false;
+    // ground cover, nutrients and dead matter drift all the time; repaint about once a second
+    if (this._wv !== w.version || this._lensDirty || this.time - this._paintAt > 1) {
+      this._wv = w.version; this._lensDirty = false; this._paintAt = this.time;
       this.paintTerrain();
     }
   }
@@ -407,16 +396,18 @@ export class View {
   paintTerrain() {
     const w = this._world, th = this.theme, col = this.terrainGeo.attributes.color, arr = col.array;
     const lens = LENSES[this.lens];
-    const land = w.era.land, sea = w.seaLevel();
+    const land = true, sea = w.seaLevel();
     for (let i = 0; i < NCELL; i++) {
       let c;
-      if (lens.k !== 'none') c = ramp(lens.ramp, lens.k === 'fert' ? w.fert[i] / 1.4 : w[lens.k][i]);
+      if (lens.k !== 'none') c = ramp(lens.ramp, lens.scale ? w[lens.k][i] / lens.scale : w[lens.k][i]);
       else {
         const t = w.temp[i];
         if (land && w.land[i]) {
           const h = w.elev[i] - sea, arid = w.salt[i];
           const lush = [0.2, 0.42, 0.16], dry = [0.72, 0.6, 0.36], rock = [0.42, 0.4, 0.38], snow = [0.9, 0.93, 0.96], sand = [0.8, 0.74, 0.52];
-          c = mix3(lush, dry, Math.min(1, arid * 1.15));
+          // bare rock and dust until something roots here
+          const bare = mix3([0.4, 0.34, 0.3], dry, Math.min(1, arid * 1.15)), cov = Math.min(1, w.cover[i] * 1.6);
+          c = mix3(bare, mix3(lush, [0.5, 0.52, 0.26], Math.min(1, arid * 1.15)), cov);
           if (t > 0.75) c = mix3(c, [0.75, 0.42, 0.22], Math.min(1, (t - 0.75) * 3));
           c = mix3(c, rock, Math.min(0.9, Math.max(0, (h - 0.5) * 2.2)));
           if (h < 0.07) c = mix3(sand, c, h / 0.07);
@@ -484,7 +475,7 @@ export class View {
   agentY(i, w, sp) {
     const g = w.heightAt(this.sim.ax[i], this.sim.ay[i]);
     if (sp.mods.flight) return Math.max(g, 0) + 3.2;
-    if (!w.era.land) return g + PLAN_LIFT[sp.plan];
+    if (sp.rooted) return Math.max(g, -1.15);   // on the bed, or as deep as still shows through the water
     return g < -0.9 ? Math.max(g + 0.7, -0.55) : Math.max(g, -0.45);
   }
 
@@ -496,8 +487,6 @@ export class View {
     for (const [id, rec] of this.recs) if (!live.has(id)) { this.scene.remove(rec.mesh); rec.mesh.geometry.dispose(); rec.mesh.material.dispose(); this.recs.delete(id); }
 
     const c = this._c;
-    let glowN = 0;
-    const gm = this.glow.instanceMatrix.array, gc = this.glow.instanceColor.array;
     let selFound = false;
     const tNow = this.time;
     for (let i = 0; i < sim.n; i++) {
@@ -508,11 +497,13 @@ export class View {
       const k = rec.count++;
       const x = sim.ax[i], z = sim.ay[i];
       const grow = Math.min(1, 0.5 + 0.5 * sim.aage[i] / (5 + 10 * sim.genes[i * NG + gLONG]));
-      const sc = sim.drad[i] * PLAN_SCALE[sp.plan] * grow * 1.5;
+      const rooted = sp.rooted, rs = ROOTED_SCALE && ROOTED_SCALE[sp.kingdom];
+      const sc = sim.drad[i] * (rs ? rs[sp.plan] : PLAN_SCALE[sp.plan]) * grow * 1.5;
+      const sat = toneS(sp), lit = toneL(sp);
       const seed = (sim.aid[i] * 0.618034) % 1;
       let y = this.agentY(i, w, sp);
-      if (sp.plan < 3 || y < 0) y += Math.sin(tNow * 1.3 + seed * 6.28) * 0.12;
-      const h = sim.ah[i], ch = Math.cos(h) * sc, sh = Math.sin(h) * sc;
+      if (!rooted && (sp.plan < 3 || y < 0)) y += Math.sin(tNow * 1.3 + seed * 6.28) * 0.12;
+      const h = rooted ? seed * 6.283 : sim.ah[i], ch = Math.cos(h) * sc, sh = Math.sin(h) * sc;
       const m = rec.mesh.instanceMatrix.array, o = k * 16;
       m[o] = ch; m[o + 1] = 0; m[o + 2] = sh; m[o + 3] = 0;
       m[o + 4] = 0; m[o + 5] = sc; m[o + 6] = 0; m[o + 7] = 0;
@@ -521,22 +512,14 @@ export class View {
       // colour: species hue, nudged by the individual's own pigment gene
       const e = sim.ae[i] / sim.dmaxE[i];
       const sb = sim.asub[i] & 3;   // subspecies wear a shifted shade of the species colour
-      hsl(sp.hue + SUB_HUE[sb] + (sim.genes[i * NG + gHUE] - 0.5) * 0.22, sp.isPlayer ? 0.8 : 0.62, (sp.isPlayer ? 0.6 : 0.52) * SUB_LIGHT[sb] * (0.62 + 0.38 * Math.min(1, e * 1.6)), c, 0);
+      hsl(sp.hue + SUB_HUE[sb] + (sim.genes[i * NG + gHUE] - 0.5) * 0.22, sat, lit * SUB_LIGHT[sb] * (0.62 + 0.38 * Math.min(1, e * 1.6)), c, 0);
       if (sim.adis[i] > 0) { c[0] = c[0] * 0.6 + 0.2; c[1] = c[1] * 0.6 + 0.32; c[2] *= 0.5; }
       if (sim.ahurt[i] > 0) { const f = Math.min(1, sim.ahurt[i] * 4); c[0] += (1.4 - c[0]) * f; c[1] += (1.2 - c[1]) * f; c[2] += (1.2 - c[2]) * f; }
       const ca = rec.mesh.instanceColor.array;
       ca[k * 3] = c[0]; ca[k * 3 + 1] = c[1]; ca[k * 3 + 2] = c[2];
       const ma = rec.motion.array;
       ma[k * 2] = seed * 6.283;
-      ma[k * 2 + 1] = Math.min(1, Math.hypot(sim.avx[i], sim.avy[i]) / 7);
-      if (sp.isPlayer && glowN < MAXA) {
-        const go = glowN * 16, gs = sim.drad[i] * 3.6, gy = w.heightAt(x, z);
-        gm[go] = gs; gm[go + 1] = 0; gm[go + 2] = 0; gm[go + 3] = 0; gm[go + 4] = 0; gm[go + 5] = 1; gm[go + 6] = 0; gm[go + 7] = 0;
-        gm[go + 8] = 0; gm[go + 9] = 0; gm[go + 10] = gs; gm[go + 11] = 0;
-        gm[go + 12] = x; gm[go + 13] = (w.era.land ? Math.max(gy, -0.3) : gy) + 0.12; gm[go + 14] = z; gm[go + 15] = 1;
-        gc[glowN * 3] = 0.2; gc[glowN * 3 + 1] = 0.55; gc[glowN * 3 + 2] = 0.5;
-        glowN++;
-      }
+      ma[k * 2 + 1] = rooted ? 0.03 : Math.min(1, Math.hypot(sim.avx[i], sim.avy[i]) / 7);
       if (this.selected && sim.aid[i] === this.selected) {
         selFound = true; this.selIndex = i;
         this.selRing.position.set(x, y, z);
@@ -549,9 +532,6 @@ export class View {
       rec.mesh.instanceColor.needsUpdate = true;
       rec.motion.needsUpdate = true;
     }
-    this.glow.count = glowN;
-    this.glow.instanceMatrix.needsUpdate = true;
-    this.glow.instanceColor.needsUpdate = true;
     if (this.selected && !selFound) { this.selected = 0; this.selIndex = -1; }
     this.selRing.visible = !!this.selected;
   }
@@ -568,9 +548,9 @@ export class View {
       const x = sim.fx[f], z = sim.fy[f];
       const meat = sim.ftype[f] === 1;
       const g = w.heightAt(x, z);
-      const onLand = w.era.land && g > 0;
+      const onLand = g > 0;
       const s = meat ? 0.34 + Math.min(0.4, sim.fval[f] * 0.012) : onLand ? 0.46 : 0.36;
-      const y = w.era.land ? (onLand ? g + s * 0.8 : Math.max(g + 0.5, -0.5)) : g + 0.8 + ((f * 0.37) % 1) * 0.8;
+      const y = onLand ? g + s * 0.8 : Math.max(g + 0.5, -0.5);
       const o = k * 16;
       m[o] = s; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0; m[o + 4] = 0; m[o + 5] = onLand ? s * 1.5 : s; m[o + 6] = 0; m[o + 7] = 0;
       m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = s; m[o + 11] = 0; m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
@@ -585,7 +565,7 @@ export class View {
     this.foodMotion.needsUpdate = true;
   }
 
-  // Coloured decals painted by the terrain shader: vents, blobs, warnings, beacon.
+  // Coloured decals painted by the terrain shader: vents, blobs, warnings, the tool brush.
   updateSpots() {
     const sim = this.sim, w = sim.world;
     let n = 0;
@@ -593,15 +573,8 @@ export class View {
       if (n >= NSPOT) return;
       this.spots[n].set(x, y, r, style); this.spotCols[n].set(cr, cg, cb, a); n++;
     };
-    const b = sim.beacon;
-    if (b) {
-      const a = Math.min(1, b.ttl * 0.6);
-      if (b.mode === 0) put(b.x, b.y, 4.5, 1, 0.3, 1.0, 0.85, a); else put(b.x, b.y, b.r, 1, 1.0, 0.4, 0.3, a);
-      this.beam.visible = true;
-      this.beam.position.set(b.x, w.heightAt(b.x, b.y) + 8, b.y);
-      this.beam.material.color.setHex(b.mode === 0 ? 0x5ee6d0 : 0xff6b5e);
-      this.beam.material.opacity = 0.3 * a;
-    } else this.beam.visible = false;
+    const b = this.brush;
+    if (b) put(b.x, b.y, b.r, 1, b.col[0], b.col[1], b.col[2], 0.9);
     let meteor = false;
     for (const ev of sim.pending) {
       if (!ev.r) continue;
@@ -657,19 +630,19 @@ export class View {
   // Reactions to things the simulation reports.
   fx(ev) {
     const w = this.sim.world;
-    const y = Math.max(w.heightAt(ev.x, ev.y), w.era.land ? -0.4 : -99) + 0.9;
+    const y = Math.max(w.heightAt(ev.x, ev.y), -0.4) + 0.9;
     if (ev.k === 'birth') this.burst(4, ev.x, y, ev.y, 0.45, 1, 0.9, 2.2, 0.8, 1.6, 1.2);
     else if (ev.k === 'pair') this.burst(6, ev.x, y, ev.y, 1, 0.6, 0.85, 2.4, 0.9, 1.8, 1.4);
     else if (ev.k === 'mutant') this.burst(14, ev.x, y, ev.y, 1, 0.82, 0.3, 3.2, 1.3, 3.2, 2.2);
     else if (ev.k === 'death') {
-      const sp = this.sim.species[ev.sp];
       if (ev.cause === 1) this.burst(5, ev.x, y, ev.y, 1, 0.3, 0.3, 2.6, 0.7, 2.6, 0.5);
-      else if (sp && sp.isPlayer) this.burst(3, ev.x, y, ev.y, 0.75, 0.8, 0.8, 2.4, 1.0, 1.2, 0.8);
     } else if (ev.k === 'hit') this.burst(2, ev.x, y, ev.y, 1, 0.95, 0.8, 1.8, 0.3, 3, 0.5);
     else if (ev.k === 'ink') this.burst(10, ev.x, y, ev.y, 0.04, 0.04, 0.08, 7, 1.6, 2.2, 0.2);
     else if (ev.k === 'erupt') { this.burst(60, ev.x, y, ev.y, 1, 0.5, 0.12, 6, 2.2, 12, 7); this.shakeAmt = Math.max(this.shakeAmt, 1.2); }
     else if (ev.k === 'impact') { this.burst(90, ev.x, y, ev.y, 1, 0.75, 0.4, 8, 2.4, 22, 9); this.burst(30, ev.x, y, ev.y, 0.5, 0.45, 0.4, 12, 3.5, 8, 3); this.shakeAmt = Math.max(this.shakeAmt, 3); }
     else if (ev.k === 'speciation') this.burst(26, ev.x, y, ev.y, 1, 0.85, 0.4, 3, 1.6, 7, 2.5);
+    else if (ev.k === 'earth') this.burst(5, ev.x, y, ev.y, 0.8, 0.7, 0.5, 4, 0.8, 5, 2);
+    else if (ev.k === 'lift') this.burst(16, ev.x, y, ev.y, 0.6, 0.95, 1, 2.6, 1.0, 4, 3.5);
   }
 
   // ── camera ─────────────────────────────────────────────────────────────

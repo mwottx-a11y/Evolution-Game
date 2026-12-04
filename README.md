@@ -1,8 +1,9 @@
 # Clade
 
-A mobile-first three.js evolution game. You are not an organism — you are a lineage. Start as a single-celled
-species in a young ocean and carry your line through five ages, from the Primordial Soup to the Age of Beasts,
-while rival species evolve, split, invade and die around you.
+A mobile-first three.js natural selection sandbox. You are not a species and you do not pick mutations. You
+are the planet: you raise land, cut seas, turn the climate and call down disasters, and you watch what
+mutation and selection make of it. Life starts as five kinds of microbe and, left alone, splits into plants,
+fungi and animals that depend on each other. The only way to lose is for everything to die.
 
 No build step, no dependencies to install: plain ES modules plus a vendored copy of three.js.
 
@@ -17,38 +18,42 @@ python3 -m http.server 8000
 
 The repository root is deployable as-is to GitHub Pages or any static host.
 
-## How it plays
+## What you can do
 
-- **Natural selection runs by itself.** Every organism carries 23 heritable genes (size, speed, senses, diet,
-  heat and salt tolerance, toxin and UV resistance, oxygen need, camouflage, immunity, brain…). They mutate at
-  every birth and the environment does the choosing. You watch the averages drift in the **Life** sheet.
-- **Reproduction is the engine.** Every birth copies a parent with small errors and, rarely, one large
-  mutation that the game tracks from that single newborn until it is lost or carried by everyone
-  ("fixed"). Births are also what fill the DNA ring.
-- **Sex has to be evolved.** Lineages start clonal. *Sexual reproduction* is a trait: two parents within
-  reach, each gene drawn from one or the other, and four times the mutation supply, paid for with a slower
-  breeding rate and the need to find a partner. The keystone into the animal ages is locked without it.
-- **Species split through subspecies.** When part of a species lives apart and its genes start to differ,
-  it is named as a subspecies (*Genus species borealis*) and tinted. Subspecies still interbreed. They
-  either blend back or drift far enough to become species of their own.
-- **You steer with mutations.** Living fills the DNA ring. When it glows, draft one of three cards: a new
-  trait for the whole species (about 85 across the five ages), a push on selection, or a one-off windfall.
-- **Keystones change the world.** Collect three traits in an age and a keystone appears — multicellularity,
-  a head and tail, legs, warm blood. Taking it moves *all* life into the next age and a newly generated world.
-- **You have a voice.** Tap the world to **Call** your kind to a spot; switch the signal to **Scatter** to
-  break them away from danger. Tap any organism to inspect it.
-- **Read the world.** The **Lens** overlays temperature, toxins, oxygen, salt, UV, fertility and minerals,
-  with a marker showing where your species is comfortable. Seasons turn, and sixteen kinds of event —
-  ice ages, eruptions, meteors, plagues, anoxia, invasive species — arrive with a short warning.
-- **Lineage, not species.** If your species dies but a daughter species of your line survives, you continue
-  as the heir. Lose them all and the run ends. Reach Sapience in the last age to win; the world carries on
-  after that if you want it to.
+| Control | What it does |
+|---|---|
+| **Shape → Raise / Carve** | Drag one finger to push up a ridge or cut a channel. Elevation edits are permanent and saved. A ridge across a sea, or a channel across a continent, stops the two halves of a population from mixing. |
+| **Shape → Vent** | Tap to open a volcanic vent (heat, minerals; up to three of your own). |
+| **Shape → Move** | Tap a crowd to lift up to 16 organisms, tap again to set them down anywhere. |
+| **World → Climate** | Eight sliders that push the whole planet slowly: temperature, oxygen, salt and drought, sunlight, toxins, nutrients, sea level, radiation (mutation rate). |
+| **World → Disasters and gifts** | Meteor, eruption, toxic bloom, plague and new arrivals are aimed with a tap; a season of plenty is global. One every 8 seconds. |
+| **Lens** | Maps temperature, toxins, oxygen, salt, ultraviolet, nutrients, dead matter and minerals. Tap an organism first to see its species' tolerance on the scale. |
+| **Find / Life** | Step through the living species; list every species by kingdom with its causes of death, traits, tracked mutations and subspecies. |
+| **Menu** | Sound, turning the planet's own random disasters off (for cleaner experiments), help. |
 
-Every run is seeded (the seed is shown in the menu and can be typed on the title screen). The same seed gives
-the same worlds; what life does with them is up to selection and you.
+Two fingers always pan and zoom. Keys on desktop: space (speed), `s` (shape), `1`–`4` (tools), `m` (world),
+`l` (lens), `f` (find), `Esc`.
 
-Controls: drag to pan, pinch or scroll to zoom, tap to signal or inspect. Keyboard on desktop: space cycles
-speed, `M` opens the draft when it is ready, `L` cycles the lens, `F` finds your kind.
+## How the world works
+
+- **One persistent planet.** Continents exist from the start and stay bare rock until something can live on
+  them. The five "ages" are milestones (the first lineage to reach a new body plan names the age); the map
+  is never reset, so what you build stays built.
+- **Kingdoms.** Everything starts as single cells in five guilds: light eaters, rock eaters, rot eaters,
+  grazers and hunters. When a lineage evolves cell adhesion it commits to a kingdom by how it makes its
+  living: light eaters become **plants**, rot eaters **fungi**, grazers and hunters **animals**. Rock eaters
+  stay microbes. Each kingdom has its own ladder of four body plans (for example alga → seaweed → land
+  plant → seed plant) and its own traits; from the second plan up, plants and fungi are rooted.
+- **Interdependence.** Photosynthesis needs light *and* nutrients and uses the nutrients up. A quarter of
+  what producers make is shed as food for animals. Everything that dies, and all uneaten food, becomes dead
+  matter. Decomposers eat dead matter and are the main route by which nutrients return. Oxygen is not a
+  setting: it follows the planet's total photosynthesis, and ultraviolet falls as oxygen rises.
+- **Variation.** 24 heritable genes per organism, about 120 traits across the kingdoms, six body forms for
+  every kingdom and body plan, per-species colour, and trait-driven parts on top.
+- **Speciation happens three ways, none on a timer.** (1) *Isolation*: a barrier or distance splits a
+  population, the halves drift, a subspecies is named, and past a threshold it is a species. (2) *Novelty*:
+  the carriers of a newly arisen trait bud off beside the parent form. (3) *Ecology*: members of one species
+  that have come to live in different ways (drifting absorbers versus swimmers) separate.
 
 ## The heredity model, and what it borrows
 
@@ -56,13 +61,13 @@ Numbers live in `MUT`, `FIX_FRAC`, `SUB_*` and `SPLIT_*` at the top of `src/sim/
 
 | | Clonal | Sexual |
 |---|---|---|
-| Small copying error, per gene per birth | 14 %, σ 0.045 | 45 %, σ 0.06 |
-| Large tracked mutation, per birth | 5 % | 20 % |
+| Small copying error, per gene per birth | 20 %, σ 0.055 | 50 %, σ 0.07 |
+| Large tracked mutation, per birth | 6 % | 24 % |
 | Genes inherited from | one parent | either parent, gene by gene |
 
 - **Fixation is measured, not scripted.** A tracked mutation counts as fixed when 95 % of a species carries
-  it. In test runs 1–3 % of them get there and the rest are lost, usually within a few generations. That
-  is close to the textbook expectation for populations of 30–100: a new neutral mutation fixes with
+  it. In test runs of the previous version 1–3 % of them got there and the rest were lost, usually within
+  a few generations (not re-measured for this version). That is close to the textbook expectation for populations of 30–100: a new neutral mutation fixes with
   probability 1/N (1/2N in diploids), a beneficial one with roughly 2s
   ([Kimura 1962](https://www.zoology.ubc.ca/~mmosmond/let/pdfs/Kimura_1962.pdf),
   [overview](https://en.wikipedia.org/wiki/Fixation_(population_genetics))). The Life sheet shows the
@@ -79,33 +84,30 @@ Numbers live in `MUT`, `FIX_FRAC`, `SUB_*` and `SPLIT_*` at the top of `src/sim/
   germline cell divisions do. What sex contributes is recombination, which lets good mutations from
   different parents combine and shed bad ones
   ([McDonald, Rice & Desai 2016](https://www.nature.com/articles/nature17143)). The game models both and
-  ties them to one trait for the sake of a clear choice.
+  ties them to one trait for the sake of a clear effect.
 - **Subspecies use an FST-style index**: the share of all gene variation that lies between two groups
-  rather than within them. A spatially separate cluster is named at 0.25 (Wright's threshold for "very
-  great" differentiation) and can become a species at 0.45 plus a minimum gene gap.
-
-`node test/heredity.mjs <seed> <seconds> [shock]` runs the same world twice, clonal and sexual, with no
-cards. Across seeds the sexual worlds produce about 2.5× the tracked mutations per birth (not 4×, because
-a lone parent falls back to cloning) and hold about 45 % more standing variation. After a strong heat
-shock they had shifted about a third further after four minutes and kept about half again as many
-organisms alive (8 seeds, noisy); after a mild shock there was no detectable difference.
+  rather than within them. Two groups are candidates when a barrier separates them (they live in different
+  bodies of water or on different landmasses, found by flood fill) or when they form two clearly separate
+  clusters. A candidate is named a subspecies at 0.25 (Wright's threshold for "very great" differentiation)
+  and becomes a species at 0.45 plus a minimum gene gap. Both thresholds are halved when a physical
+  barrier is what separates the groups, since the barrier already stops them breeding.
 
 ## Layout
 
 ```
-index.html, css/style.css   shell, HUD, sheets
-src/main.js                 game loop, input, save/resume, sim-event → UI/FX/sound wiring
-src/ui.js                   HUD, draft, census, interludes
+index.html, css/style.css   shell, HUD, panels
+src/main.js                 game loop, input and tools, save/resume, sim-event → UI/FX/sound wiring
+src/ui.js                   HUD, tool strip, climate panel, census, interludes
 src/audio.js                small WebAudio synth
-src/render/view.js          three.js scene: terrain/water shaders, instanced creatures, particles, camera
-src/render/bodies.js        procedural creature geometry built from a species' traits
+src/render/view.js          three.js scene: terrain/water shaders, instanced bodies, particles, camera
+src/render/bodies.js        procedural geometry for cells, colonies, animals, plants and fungi
 src/sim/                    DOM-free simulation
-  sim.js                    agents, behaviour, energy, breeding, predation, speciation, eras, save/load
-  world.js                  procedural world fields per era, seasons, climate effects
-  genes.js  traits.js       the 23 genes; trait cards, keystones, draft logic
-  events.js names.js rng.js catastrophes, binomial names, seeded RNG and noise
+  sim.js                    agents, behaviour, energy, breeding, predation, speciation, player tools, save/load
+  world.js                  the planet: terrain and its edits, climate fields, nutrient and detritus cycle, oxygen
+  genes.js  traits.js       the 24 genes; traits and per-kingdom body-plan ladders
+  events.js names.js rng.js disasters, binomial names, seeded RNG and noise
 vendor/                     three.js r170 (MIT)
-test/                       headless balance tools (node, no browser)
+test/                       headless tools (node, no browser)
 ```
 
 The simulation knows nothing about rendering; `main.js` steps it and drains its event queue each frame.
@@ -113,23 +115,69 @@ The simulation knows nothing about rendering; `main.js` steps it and drains its 
 ## Headless tools
 
 ```sh
-node test/headless.mjs <sun|vent|grazer|hunter> <seed> <seconds> [q]   # auto-played run + save round-trip
-node test/diag.mjs     <archetype> <seed> <seconds>                   # player energy / stress / crowding trace
-node test/energy.mjs   <archetype> <seed> <seconds>                   # ecosystem energy budget by source
-node test/heredity.mjs <seed> <seconds> [shock]                        # clonal vs sexual: mutations, variation, heat shock
+node test/headless.mjs <seed> <seconds> [q]   # untouched world: population classes, ages, kingdoms, save round-trip
+node test/diag.mjs     <seed> <seconds> [every]   # per-species energy, upkeep, stress and causes of death
+node test/split.mjs    <seed> <warmup> <after>    # raise a ridge through the largest aquatic species vs. a control
 ```
 
-The auto-player picks cards naively and never uses the beacon, so its survival rate is a floor, not a
-prediction.
+## What was measured, and what was not
+
+Everything below is from this version of the code. "Untouched" means no player input, natural disasters on.
+
+- **Six untouched worlds, 50 minutes each (seeds 1, 2, 3, 5, 7, 8; `test/headless.mjs`).** All six were
+  still alive at the end, with 429–1,092 organisms and 15–16 species (16 is the cap); 47–76 species had
+  existed in each. All six reached the last age, after 30–44 minutes. Plants and animals were alive in
+  all six at the end, fungi in five (one world lost every decomposer and carried on, poorer). Every world
+  had hunters for part of the run; only two still had them at 50 minutes. Land animals were present in all
+  six at the end (9–146), land plants in only two (59 and 200): on most seeds the continents are still
+  mostly bare at 50 minutes.
+- **Dividing a population (`test/split.mjs`, seeds 1–4).** The largest aquatic species was cut by a ridge
+  drawn the way a finger drag draws it, seven minutes in. In all four worlds a subspecies was named 10–255
+  seconds later and a species arose by isolation 70–305 seconds after the ridge. In the four controls
+  without a ridge, one named a subspecies and none speciated by isolation in the same ten minutes.
+  The ridge also kills whatever it is raised under; three of the four divided species ended smaller than
+  their controls.
+- **Heredity in those six runs.** 38–53 subspecies named per world, 8–17 species by isolation, 111–136
+  tracked mutations reaching fixation.
+- **In a browser.** Headless Chromium at phone size (390×844 and an emulated iPhone 13): start, every tool,
+  the climate panel, an aimed meteor, Find, Life, lenses, save and resume, the extinction ending, and
+  one- and two-finger touch gestures all ran with no console errors. A 40-minute world was stepped inside
+  the page and looked at. It has **not** been run on a physical phone, and nobody has played a full session
+  by hand.
+- **Not measured.** How often a world dies on its own over hours; whether plants measurably suffer when
+  decomposers are removed (the mechanism is there, the size of the effect was not isolated); the effect of
+  each climate slider; frame rate on real devices.
+
+## Hands on the scale
+
+This is a simulation with thumbs on it. The ones that matter:
+
+- **Population room is capped by way of life**, separately in water and on land (producers, decomposers,
+  movers). Without caps the browser cannot keep up; with them, carrying capacity is partly a constant
+  rather than purely an outcome.
+- **A primordial soup** of free food trickles in at the start and fades over about three minutes, so the
+  first grazers have something to eat before producers are established.
+- **Empty niches pull.** When a species buds by novelty and nothing is hunting (or nothing is rotting the
+  dead, or nothing is grazing), the founders' genes are pushed toward that way of life 60 % of the time.
+  Selection still decides whether they last. Without this, hunters and decomposers that died out rarely
+  re-evolved.
+- **Refuges.** Hunters ignore species with fewer than six members and anything two body plans smaller than
+  themselves; browsers ignore rooted species with fewer than eight. Without the size refuge, large
+  animals hunted single-celled algae to extinction and took the world with them.
+- **Trait arrival is a lottery, not point mutation.** Gene values mutate and recombine per birth; discrete
+  traits arrive on a per-species clock that births speed up.
+- **At most 16 species** at once, and four per guild and kingdom for novelty buds.
+- **Weathering returns nutrients slowly without decomposers**, so losing every decomposer starves producers
+  gradually rather than at once.
+- **The planet throws its own disasters** unless you turn them off in the menu.
 
 ## Known rough edges
 
-- **Balance is volatile.** In the last sweep of auto-played 15-minute runs (8 seeds each) the grazer start
-  survived 8 of 8, sunlight 7 of 8, hunter 5 of 8 and vent 4 of 8, the last three often with only a
-  handful of organisms left. Those three are labelled "Hard" on the title screen. Photosynthesis and
-  chemosynthesis deliberately fade in the animal ages, so those lineages have to draft their way into
-  defences or a new diet; a human may do better than the auto-player, but that is untested.
-- **The benefit of sex is only partly demonstrated.** More mutations and more variation: measured. Faster
-  adaptation: suggested by one stress test, not established.
+- **Pace.** Untouched worlds take 30–44 minutes at 1× to reach the last age; the speed button goes to 4×.
+- **Hunters come and go.** Predator species arise, boom and die out; most of the time, late in a run, every
+  animal is a grazer.
+- **The land fills slowly**, and on most seeds plants have barely started on it after 50 minutes.
+- **The benefit of sex is only partly demonstrated.** More mutations and more variation were measured in the
+  previous version of the model; the comparison has not been rerun against this one.
 - **Performance is untested on real phones.** It has only been run in headless Chromium with software GL.
   The renderer drops pixel ratio when frames run long, but treat low-end devices as unverified.

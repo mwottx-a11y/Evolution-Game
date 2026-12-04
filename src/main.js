@@ -2,12 +2,13 @@
 
 import { Sim } from './sim/sim.js';
 import { hashStr } from './sim/rng.js';
-import { TRAIT_BY_ID } from './sim/traits.js';
+import { HALF } from './sim/world.js';
+import { EVENT_BY_ID } from './sim/events.js';
 import { View, LENSES } from './render/view.js';
-import { UI, randomSeed, mutName, mutAmt } from './ui.js';
+import { UI, randomSeed, mutName, mutAmt, describe, KINGDOM } from './ui.js';
 import { Sound } from './audio.js';
 
-const SAVE_KEY = 'clade.save.v1', HINT_KEY = 'clade.hints.v1';
+const SAVE_KEY = 'clade.save.v2', HINT_KEY = 'clade.hints.v2';
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage may be unavailable */ } },
@@ -15,10 +16,13 @@ const store = {
 };
 
 const canvas = document.getElementById('stage');
+const BRUSH = 5, EDGE = HALF - 2;
+const BRUSH_COL = { raise: [1.0, 0.75, 0.3], carve: [0.3, 0.75, 1.0], vent: [1.0, 0.45, 0.15], move: [0.5, 1.0, 0.85], strike: [1.0, 0.3, 0.2] };
 
 const game = {
   sim: null, view: null, ui: null, sound: new Sound(),
-  speed: 1, modal: 0, lens: 0, signal: 0, playing: false, seedText: '', hints: [], saveAcc: 0, demo: true,
+  speed: 1, modal: 0, lens: 0, playing: false, seedText: '', hints: [], saveAcc: 0, demo: true,
+  tool: null, strike: null, shapeOpen: false, worldOpen: false, findIdx: 0, paintAt: 0, paintN: 0,
 
   init() {
     try { this.view = new View(canvas); }
@@ -40,28 +44,28 @@ const game = {
   // A world that runs behind the title screen.
   startDemo() {
     this.demo = true; this.playing = false;
-    this.sim = new Sim({ seed: (Math.random() * 1e9) | 0, archetype: 'grazer' });
+    this.sim = new Sim({ seed: (Math.random() * 1e9) | 0 });
     for (let i = 0; i < 240; i++) this.sim.step(1 / 20);
     this.sim.out.length = 0;
     this.view.setSim(this.sim);
+    this.view.brush = null;
     this.view.dist = 46;
-    const p = this.sim.player;
-    this.view.target.x = p.cx || 0; this.view.target.z = p.cy || 0;
+    const top = this.sim.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
+    if (top) { this.view.target.x = top.cx || 0; this.view.target.z = top.cy || 0; }
   },
 
-  begin(archetype, seedText) {
+  begin(seedText) {
     this.sound.unlock();
     this.seedText = seedText;
-    this.sim = new Sim({ seed: hashStr(seedText), archetype });
+    this.sim = new Sim({ seed: hashStr(seedText) });
     this.enter();
-    const pl = this.sim.player;
-    this.ui.toast({ kind: 'good', title: 'Life begins', html: `You are <em>${pl.genus} ${pl.epithet}</em>, ${pl.pop} cells adrift in a young sea.` }, 7000);
+    this.ui.toast({ kind: 'good', title: 'Life begins', text: `${this.sim.aliveSpecies().length} kinds of cell adrift in a young sea. The land is bare rock.` }, 7000);
     if (!store.get(HINT_KEY)) {
       this.hints = [
-        [5, { kind: 'info', title: 'Call your kind', text: 'Tap anywhere in the world and they will gather there. Lead them to food, away from harm.' }],
-        [16, { kind: 'info', title: 'Mutate', text: 'The ring at the bottom fills as your lineage lives. When it glows, choose a mutation.' }],
-        [30, { kind: 'info', title: 'Read the world', text: 'Lens shows heat, poison and light. Life shows what is killing your kind. Pinch to zoom.' }],
-        [48, { kind: 'info', title: 'Every birth is a gamble', text: 'Children copy their parent with small errors. Now and then one carries a large mutation. Most vanish. A few spread until every one of your kind has them. Births fill the ring.' }],
+        [6, { kind: 'info', title: 'Nothing here is yours', text: 'Every birth copies a parent with small errors. The errors that help are the ones still here later.' }],
+        [18, { kind: 'info', title: 'Shape', text: 'Raise a ridge or carve a channel with one finger. Divide a population and each half goes its own way.' }],
+        [32, { kind: 'info', title: 'World', text: 'Turn the climate or call down a disaster, then watch who copes.' }],
+        [48, { kind: 'info', title: 'Lens, Find, Life', text: 'Lens maps heat, poison and nutrients. Find steps through the species. Life says what is killing each one.' }],
       ];
       store.set(HINT_KEY, '1');
     }
@@ -80,15 +84,19 @@ const game = {
   },
 
   enter() {
-    this.demo = false; this.playing = true; this.modal = 0; this.speed = 1; this.lens = 0; this.signal = 0; this.hints = [];
+    this.demo = false; this.playing = true; this.modal = 0; this.speed = 1; this.lens = 0; this.hints = [];
+    this.tool = null; this.strike = null; this.shapeOpen = false; this.worldOpen = false; this.findIdx = 0;
     this.view.setSim(this.sim);
     this.view.setLens(0);
-    this.ui.setSpeedLabel(1); this.ui.setLens(0); this.ui.setSignal(0);
+    this.view.brush = null;
+    this.ui.setSpeedLabel(1); this.ui.setLens(0);
     this.ui.showGame();
-    this.findKin(true);
+    this.ui.setMode();
+    const top = this.sim.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
+    if (top) this.lookAt(top, true);
   },
 
-  quit() { store.del(SAVE_KEY); this.startDemo(); this.ui.buildStart(); this.ui.showStart(false); },
+  quit() { store.del(SAVE_KEY); this.startDemo(); this.ui.showStart(false); },
 
   save() {
     if (!this.playing || !this.sim || this.sim.over) return;
@@ -98,36 +106,66 @@ const game = {
   setModal(on) { this.modal = Math.max(0, this.modal + (on ? 1 : -1)); if (!on && this.modal === 0) this.last = performance.now(); },
   cycleSpeed() { this.speed = this.speed === 1 ? 2 : this.speed === 2 ? 4 : this.speed === 4 ? 0 : 1; this.ui.setSpeedLabel(this.speed); },
   cycleLens() { this.lens = (this.lens + 1) % LENSES.length; this.view.setLens(this.lens); this.ui.setLens(this.lens); },
-  toggleSignal() { this.signal = this.signal ? 0 : 1; this.ui.setSignal(this.signal); this.sound.play(this.signal ? 'scatter' : 'tap'); },
 
-  findKin(snap) {
-    const pl = this.sim && this.sim.player;
-    if (!pl || pl.cx === undefined) return;
-    // centre on the densest part of the population, not its (possibly empty) centroid
-    const sim = this.sim;
-    let bx = pl.cx, by = pl.cy, best = -1;
-    for (let i = 0; i < sim.n; i++) if (sim.asp[i] === pl.id && sim.akin5[i] > best) { best = sim.akin5[i]; bx = sim.ax[i]; by = sim.ay[i]; }
-    if (snap) { this.view.target.x = bx; this.view.target.z = by; this.view.dist = 50; this.view.follow = null; }
-    else this.view.focus(bx, by, Math.min(this.view.dist, 60));
+  // ── the player's hands ─────────────────────────────────────────────────
+
+  toggleShape(on = !this.shapeOpen) {
+    this.shapeOpen = on;
+    if (on) { this.worldOpen = false; this.strike = null; } else this.tool = null;
+    this.view.brush = null;
+    this.ui.setMode();
+  },
+  toggleWorld(on = !this.worldOpen) {
+    if (this.strike && on) { this.strike = null; on = true; }   // tapping World while aiming cancels the aim
+    this.worldOpen = on;
+    if (on) { this.shapeOpen = false; this.tool = null; }
+    this.view.brush = null;
+    this.ui.setMode();
+  },
+  setTool(tool) { this.tool = tool; this.strike = null; this.view.brush = null; this.view.selected = 0; this.ui.setMode(); this.sound.play('tap'); },
+
+  // Aimed strikes wait for a tap on the world; the rest go off at once.
+  armStrike(id) {
+    const sim = this.sim, def = EVENT_BY_ID[id];
+    if (!sim || sim.time < sim.strikeAt) return;
+    if (!def.local && id !== 'invader') {
+      if (sim.unleash(id, this.view.target.x, this.view.target.z)) this.sound.play('pick');
+      this.ui.refresh();
+      return;
+    }
+    this.strike = id; this.worldOpen = false; this.shapeOpen = false; this.tool = null;
+    this.ui.setMode();
+    this.sound.play('tap');
   },
 
-  pick(card) {
+  lookAt(sp, snap) {
+    // centre on the densest part of the population, not its (possibly empty) centroid
     const sim = this.sim;
-    if (!sim.pickCard(card)) return;
-    this.ui.closeDraft();
-    this.sound.play('pick');
-    if (card.type !== 'keystone') {
-      const pl = sim.player;
-      this.ui.toast({ kind: 'good', title: card.name, text: card.type === 'trait' ? 'Every one of your kind now carries it.' : card.chips[0].text + '.' }, 4000);
-      if (pl.cx !== undefined) this.view.burst(40, pl.cx, this.view.planeY + 2, pl.cy, 1, 0.8, 0.35, 3, 1.6, 16, 3);
-    }
-    this.save();
+    let bx = sp.cx || 0, by = sp.cy || 0, best = -1, bi = -1;
+    for (let i = 0; i < sim.n; i++) if (sim.asp[i] === sp.id && sim.akin5[i] > best) { best = sim.akin5[i]; bx = sim.ax[i]; by = sim.ay[i]; bi = i; }
+    if (snap) { this.view.target.x = bx; this.view.target.z = by; this.view.dist = 50; this.view.follow = null; }
+    else this.view.focus(bx, by, Math.min(this.view.dist, 60));
+    return bi;
+  },
+
+  // Step through the living species, most numerous first.
+  findNext() {
+    const sim = this.sim;
+    if (!sim) return;
+    const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
+    if (!alive.length) return;
+    const sp = alive[this.findIdx++ % alive.length];
+    const i = this.lookAt(sp, false);
+    if (i >= 0 && !this.tool && !this.strike) { this.view.selected = sim.aid[i]; this.view.selIndex = i; }
+    this.ui.toast({ kind: 'info', title: `${sp.genus} ${sp.epithet}`, text: `${describe(sp)} · ${sp.pop} alive` }, 2600);
+    this.ui.refresh();
+    this.sound.play('tap');
   },
 
   // ── simulation events → interface ──────────────────────────────────────
 
   drain() {
-    const sim = this.sim, out = sim.out;
+    const sim = this.sim, out = sim.out, ui = this.ui;
     if (!out.length) return;
     for (let k = 0; k < out.length; k++) {
       const ev = out[k];
@@ -135,65 +173,81 @@ const game = {
       if (this.demo) continue;
       const name = id => { const s = sim.species[id]; return `<em>${s.genus} ${s.epithet}</em>`; };
       switch (ev.t) {
-        case 'toast': this.ui.toast(ev); this.sound.play(ev.kind === 'good' ? 'good' : ev.kind === 'info' ? 'extinct' : 'warn'); break;
+        case 'toast': ui.toast(ev); this.sound.play(ev.kind === 'good' ? 'good' : ev.kind === 'info' ? 'extinct' : 'warn'); break;
         case 'event':
-          if (ev.id === 'meteor') { this.ui.flash(); this.sound.play('impact'); }
+          if (ev.id === 'meteor') { ui.flash(); this.sound.play('impact'); }
           else if (ev.id === 'erupt') this.sound.play('erupt');
           break;
         case 'speciation': {
-          const mine = sim.species[ev.parent].isPlayer;
+          const child = sim.species[ev.child];
           this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
-          this.ui.toast({ kind: mine ? 'warn' : 'info', title: mine ? 'Your lineage has split' : 'A new species', html: ev.predator ? `${name(ev.child)} has branched from ${mine ? 'your kind' : name(ev.parent)} and acquired a taste for flesh.` : ev.fromSub ? `The subspecies <em>${ev.fromSub}</em> of ${mine ? 'your kind' : name(ev.parent)} has drifted too far to mix back. It is its own species now: ${name(ev.child)}.${mine ? ' Kin, and competition.' : ''}` : mine ? `${name(ev.child)} has branched from your kind. Kin, and now competition.` : `${name(ev.child)} has branched from ${name(ev.parent)}.`, x: ev.x, y: ev.y });
-          this.sound.play('speciate');
+          let html, title = 'A new species', prio = 1;
+          if (ev.fromSub) { title = 'Isolation made a species'; prio = 2; html = `The subspecies <em>${ev.fromSub}</em> of ${name(ev.parent)} lived apart too long to mix back. It is ${name(ev.child)} now.`; }
+          else if (ev.niche) html = `Part of ${name(ev.parent)} took up another way of living and no longer breeds with the rest: ${name(ev.child)}, ${describe(child)}.`;
+          else if (ev.leap) { prio = 2; html = `${name(ev.child)} has budded from ${name(ev.parent)} with a new kind of body: ${ev.trait.toLowerCase()}.`; }
+          else html = `${name(ev.child)} has budded from ${name(ev.parent)}, carrying ${ev.trait.toLowerCase()}.`;
+          ui.toast({ kind: 'info', title, html, x: ev.x, y: ev.y }, 7000, prio);
+          if (prio === 2) this.sound.play('speciate');
           break;
         }
-        case 'sweep':
-          this.ui.toast({ kind: 'info', title: 'A mutation is taking over', html: `<em>${mutName(ev.g, ev.d, sim.world.era.land)}</em> (${mutAmt(ev.d)}) is now carried by most of your kind.` }, 5000);
+        case 'kingdom': {
+          if (!ev.first) break;
+          const sp = sim.species[ev.sp];
+          const what = { P: ['The first plant', 'It will never chase anything again. It makes food from light, and everything else will come to depend on that.'], F: ['The first fungus', 'It lives on the dead and gives their nutrients back to the water and soil.'], A: ['The first animal', 'A body that moves and eats other living things.'] }[ev.k];
+          if (what) { ui.toast({ kind: 'good', title: what[0], html: `${name(ev.sp)}. ${what[1]}`, x: sp.cx, y: sp.cy }, 9000); this.sound.play('good'); }
           break;
-        case 'fixed':
-          this.ui.toast({ kind: 'good', title: 'Mutation fixed', html: `<em>${mutName(ev.g, ev.d, sim.world.era.land)}</em> (${mutAmt(ev.d)}) began in one newborn ${ev.gens} ${ev.gens === 1 ? 'generation' : 'generations'} ago. Every one of your kind carries it now.` }, 8000);
-          this.sound.play('good');
+        }
+        case 'trait': {
+          const sp = sim.species[ev.sp];
+          if (sp.pop >= 25) ui.toast({ kind: 'info', title: ev.borrowed ? 'A borrowed gene' : 'A trait sweeps a species', html: `${name(ev.sp)} ${ev.borrowed ? 'picked up' : 'now carries'} ${ev.name.toLowerCase()}.` }, 4500, 0);
           break;
+        }
+        case 'sweep': {
+          const sp = sim.species[ev.sp];
+          if (sp.pop >= 40) ui.toast({ kind: 'info', title: 'A mutation is taking over', html: `<em>${mutName(ev.g, ev.d)}</em> (${mutAmt(ev.d)}) is now carried by most of ${name(ev.sp)}.` }, 5000, 0);
+          break;
+        }
+        case 'fixed': {
+          const sp = sim.species[ev.sp];
+          if (sp.pop >= 30) ui.toast({ kind: 'good', title: 'Mutation fixed', html: `<em>${mutName(ev.g, ev.d)}</em> (${mutAmt(ev.d)}) began in one newborn ${ev.gens} ${ev.gens === 1 ? 'generation' : 'generations'} ago. Every ${name(ev.sp)} carries it now.` }, 7000, 0);
+          break;
+        }
         case 'subspecies': {
           const sp = sim.species[ev.sp], sb = sp.subs[ev.k];
-          if (!sb) break;
-          if (!sp.isPlayer && (sp.pop < 20 || Math.random() < 0.5)) break;
+          if (!sb || sp.pop < 20) break;
           this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
-          this.ui.toast({ kind: sp.isPlayer ? 'good' : 'info', title: sp.isPlayer ? 'A subspecies of yours' : 'A subspecies emerges', html: `<em>${sp.genus} ${sp.epithet} ${sb.name}</em>: ${sb.pop} that live apart from the rest and have begun to differ. Still ${sp.isPlayer ? 'yours' : 'one species'}, for now.`, x: ev.x, y: ev.y }, 8000);
-          if (sp.isPlayer) this.sound.play('speciate');
+          ui.toast({ kind: 'info', title: 'A subspecies emerges', html: `<em>${sp.genus} ${sp.epithet} ${sb.name}</em>: ${sb.pop} that live apart from the rest and have begun to differ. Still one species, for now.`, x: ev.x, y: ev.y }, 7000, 1);
           break;
         }
-        case 'rivalTrait':
-          if (sim.species[ev.sp].pop > 25 && Math.random() < 0.5) this.ui.toast({ kind: 'info', title: 'A rival adapts', html: `${name(ev.sp)} evolved ${ev.name.toLowerCase()}.` }, 4500);
+        case 'newcomer': ui.toast({ kind: 'info', title: 'New arrivals', html: `${name(ev.sp)}, ${describe(sim.species[ev.sp])}, has drifted in from beyond the map.`, x: ev.x, y: ev.y }, 6000, 1); break;
+        case 'extinct': {
+          const sp = sim.species[ev.sp];
+          const lastOfKind = sp.kingdom !== 'M' && !sim.aliveSpecies().some(o => o.kingdom === sp.kingdom);
+          if (lastOfKind) { ui.toast({ kind: 'bad', title: `No ${KINGDOM[sp.kingdom].toLowerCase()} left`, html: `${name(ev.sp)} was the last of them.` }, 9000); this.sound.play('over'); }
+          else if (sp.peak >= 20) { ui.toast({ kind: 'warn', title: 'Extinct', html: `${name(ev.sp)}, ${describe(sp)}, is gone. It peaked at ${sp.peak}.` }, 5500, 1); this.sound.play('extinct'); }
           break;
-        case 'heir':
-          this.ui.toast({ kind: 'bad', title: 'Your species is gone', html: `Its daughter lives. You continue as ${name(ev.to)}.` }, 9000);
-          this.sound.play('over');
-          this.findKin(false);
-          break;
-        case 'era': this.onEra(); break;
-        case 'gameover': this.onEnd(false); break;
-        case 'win': this.onEnd(true); break;
+        }
+        case 'era': this.onEra(ev); break;
+        case 'gameover': this.onEnd(); break;
+        case 'win': this.sound.play('era'); this.setModal(true); ui.sapience(sim, sim.species[ev.sp], () => { this.setModal(false); this.save(); }); break;
       }
     }
     out.length = 0;
   },
 
-  onEra() {
+  onEra(ev) {
     this.sound.play('era');
     this.setModal(true);
-    this.view.syncWorld(true);
-    this.findKin(true);
-    this.ui.eraInterlude(this.sim, () => { this.setModal(false); this.ui.refresh(); this.save(); });
+    const by = ev.by >= 0 ? this.sim.species[ev.by] : null;
+    if (by && by.pop > 0) this.lookAt(by, false);
+    this.ui.eraInterlude(this.sim, by, () => { this.setModal(false); this.ui.refresh(); this.save(); });
   },
 
-  onEnd(won) {
-    this.sound.play(won ? 'era' : 'over');
+  onEnd() {
+    this.sound.play('over');
     this.setModal(true);
-    if (!won) store.del(SAVE_KEY);
-    this.ui.ending(this.sim, won,
-      () => { this.modal = 0; this.quit(); },
-      () => { this.setModal(false); });
+    store.del(SAVE_KEY);
+    this.ui.ending(this.sim, () => { this.modal = 0; this.quit(); });
   },
 
   // ── loop ───────────────────────────────────────────────────────────────
@@ -231,25 +285,56 @@ const game = {
 
   // ── touch and mouse ────────────────────────────────────────────────────
 
+  worldPoint(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    const p = this.view.screenToWorld(clientX - r.left, clientY - r.top);
+    if (!p || Math.abs(p.x) > EDGE || Math.abs(p.y) > EDGE) return null;
+    return p;
+  },
+
+  // One dab of the raise or carve brush under the finger.
+  paint(clientX, clientY) {
+    const p = this.worldPoint(clientX, clientY);
+    if (!p) return;
+    this.view.brush = { x: p.x, y: p.y, r: BRUSH, col: BRUSH_COL[this.tool] };
+    const now = performance.now();
+    if (now - this.paintAt < 45) return;
+    this.paintAt = now;
+    this.sim.shape(p.x, p.y, BRUSH, this.tool === 'raise' ? 0.07 : -0.07);
+    if (this.paintN++ % 3 === 0) this.view.fx({ k: 'earth', x: p.x, y: p.y });
+    if (this.paintN % 8 === 1) this.sound.play('tap');
+  },
+
   bindInput() {
     const pts = new Map();
-    let tap = null, pinch = 0, moved = 0;
+    let tap = null, pinch = 0, moved = 0, painting = false;
     const view = this.view;
+    const paints = () => this.playing && !this.sim.over && !this.strike && (this.tool === 'raise' || this.tool === 'carve');
     canvas.addEventListener('pointerdown', e => {
       if (this.demo) return;
       canvas.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 1) { tap = { x: e.clientX, y: e.clientY, t: performance.now() }; moved = 0; }
-      else { tap = null; pinch = 0; }
+      if (pts.size === 1) {
+        tap = { x: e.clientX, y: e.clientY, t: performance.now() }; moved = 0;
+        painting = paints();   // the first dab waits for a move or a lift, in case a second finger is on its way
+      } else { tap = null; pinch = 0; painting = false; view.brush = null; }
     });
     canvas.addEventListener('pointermove', e => {
       const p = pts.get(e.pointerId);
-      if (!p) return;
+      if (!p) {
+        // a mouse hovering with a tool in hand shows where it would land
+        if (e.pointerType === 'mouse' && !this.demo && (this.tool || this.strike)) {
+          const wp = this.worldPoint(e.clientX, e.clientY);
+          view.brush = wp ? { x: wp.x, y: wp.y, r: this.strike ? (EVENT_BY_ID[this.strike].radius || 6) : this.tool === 'move' ? 7 : BRUSH, col: BRUSH_COL[this.strike ? 'strike' : this.tool] } : null;
+        }
+        return;
+      }
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       p.x = e.clientX; p.y = e.clientY;
       if (pts.size === 1) {
         moved += Math.abs(dx) + Math.abs(dy);
-        if (moved > 10) { view.pan(dx, dy); tap = null; }
+        if (painting) { if (moved > 6) { this.paint(e.clientX, e.clientY); tap = null; } }
+        else if (moved > 10) { view.pan(dx, dy); tap = null; }
       } else if (pts.size === 2) {
         const [a, b] = [...pts.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -262,35 +347,67 @@ const game = {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
       pinch = 0;
-      if (tap && pts.size === 0 && performance.now() - tap.t < 450 && e.type === 'pointerup') this.tap(tap.x, tap.y);
+      if (painting) { painting = false; if (tap && e.type === 'pointerup') this.paint(tap.x, tap.y); if (e.pointerType !== 'mouse') view.brush = null; this.save(); }
+      else if (tap && pts.size === 0 && performance.now() - tap.t < 450 && e.type === 'pointerup') this.tap(tap.x, tap.y);
       tap = null;
     };
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('pointerleave', () => { if (!pts.size) view.brush = null; });
     canvas.addEventListener('wheel', e => { if (this.demo) return; e.preventDefault(); view.dist *= Math.exp(e.deltaY * 0.0012); }, { passive: false });
     window.addEventListener('keydown', e => {
-      if (this.demo || !this.playing) return;
+      if (this.demo || !this.playing || this.modal) return;
+      if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
       if (e.key === ' ') { e.preventDefault(); this.cycleSpeed(); }
-      else if (e.key === 'm' && this.sim.canEvolve() && this.modal === 0) this.ui.openDraft();
+      else if (e.key === 'm') this.toggleWorld();
+      else if (e.key === 's') this.toggleShape();
       else if (e.key === 'l') this.cycleLens();
-      else if (e.key === 'f') this.findKin(false);
+      else if (e.key === 'f') this.findNext();
+      else if (e.key === 'Escape') { this.strike = null; this.tool = null; this.shapeOpen = false; this.worldOpen = false; view.brush = null; this.ui.setMode(); }
+      else if (e.key >= '1' && e.key <= '4') { this.shapeOpen = true; this.worldOpen = false; this.setTool(['raise', 'carve', 'vent', 'move'][+e.key - 1]); }
     });
   },
 
-  tap(px, py) {
-    const sim = this.sim, view = this.view;
+  tap(clientX, clientY) {
+    const sim = this.sim, view = this.view, ui = this.ui;
     if (!this.playing || sim.over) return;
     const r = canvas.getBoundingClientRect();
-    px -= r.left; py -= r.top;
-    if (this.signal === 0) {
-      const i = view.pick(px, py);
-      if (i >= 0 && view.selected !== sim.aid[i]) { view.selected = sim.aid[i]; view.selIndex = i; this.ui.refresh(); this.sound.play('tap'); return; }
+    const px = clientX - r.left, py = clientY - r.top;
+    const p = this.worldPoint(clientX, clientY);
+    if (this.strike) {
+      if (!p) return;
+      if (sim.unleash(this.strike, p.x, p.y)) { this.strike = null; view.brush = null; this.sound.play('pick'); }
+      else ui.toast({ kind: 'info', title: 'Not yet', text: 'The planet is still settling from the last one.' }, 2200);
+      ui.setMode(); ui.refresh();
+      return;
     }
+    if (this.tool === 'vent') {
+      if (!p) return;
+      sim.openVent(p.x, p.y);
+      this.sound.play('erupt');
+      this.save();
+      return;
+    }
+    if (this.tool === 'move') {
+      if (!p) return;
+      if (sim.hand.length) {
+        const n = sim.drop(p.x, p.y);
+        view.fx({ k: 'lift', x: p.x, y: p.y });
+        ui.toast({ kind: 'info', title: `Set down ${n}`, text: n ? 'Whether they can live here is up to them.' : 'Their species died out while you held them.' }, 3000);
+        this.sound.play('good');
+      } else {
+        const n = sim.scoop(p.x, p.y);
+        if (n) { view.fx({ k: 'lift', x: p.x, y: p.y }); this.sound.play('pick'); }
+        else ui.toast({ kind: 'info', title: 'Nothing there', text: 'Tap where organisms are crowded.' }, 2200);
+      }
+      ui.setHint();
+      return;
+    }
+    if (this.tool) return;   // raise and carve are drags; a tap already left one dab
+    const i = view.pick(px, py);
+    if (i >= 0 && view.selected !== sim.aid[i]) { view.selected = sim.aid[i]; view.selIndex = i; ui.refresh(); this.sound.play('tap'); return; }
     view.selected = 0;
-    const p = view.screenToWorld(px, py);
-    if (!p || Math.abs(p.x) > 60 || Math.abs(p.y) > 60) return;
-    sim.setBeacon(p.x, p.y, this.signal);
-    this.sound.play(this.signal ? 'scatter' : 'tap');
+    ui.refresh();
   },
 };
 
@@ -306,4 +423,4 @@ const start = data => {
 if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
 
 window.__clade = game; // handy in the console
-export { randomSeed, TRAIT_BY_ID };
+export { randomSeed };

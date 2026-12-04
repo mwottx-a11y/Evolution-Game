@@ -1,6 +1,6 @@
 // The heritable, continuously varying genes. Every organism carries one value
 // in 0..1 for each. Offspring copy their parent's values with small mutations,
-// so these drift under natural selection without the player touching them.
+// so these drift under natural selection. Nobody steers them.
 
 export const GENES = [
   { k: 'size',     n: 'Size',        lo: 'tiny',      hi: 'huge',      up: 'Gigantism',        down: 'Miniaturisation', d: 'Large bodies hit harder and store more energy, but eat more and breed slowly.' },
@@ -25,6 +25,7 @@ export const GENES = [
   { k: 'photo',    n: 'Photosynthesis', lo: 'none',   hi: 'sun eater', up: 'Sun eater',        down: null,              d: 'Energy drawn from light. Works best standing still.' },
   { k: 'chemo',    n: 'Chemosynthesis', lo: 'none',   hi: 'rock eater', up: 'Rock eater',      down: null,              d: 'Energy drawn from mineral vents.' },
   { k: 'brain',    n: 'Cunning',     lo: 'reflex',    hi: 'clever',    up: 'Cunning',          down: null,              d: 'Quicker decisions. Brains are expensive tissue.' },
+  { k: 'decomp',   n: 'Decay feeding', lo: 'none',     hi: 'rot eater', up: 'Rot eater',        down: null,              d: 'Energy drawn from dead matter. Gives its nutrients back to water and soil.' },
   { k: 'hue',      n: 'Colour',      lo: '',          hi: '',          up: null,               down: null,              d: 'Pigment. Drifts freely.' },
 ];
 

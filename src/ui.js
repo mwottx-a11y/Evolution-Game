@@ -1,40 +1,52 @@
-// The DOM interface: HUD, mutation draft, census sheet, start and ending screens.
+// The DOM interface: HUD, terrain tools, climate panel, census sheet, start and ending screens.
 
 import { GENES, GI, geneLabel } from './sim/genes.js';
 import { TRAIT_BY_ID } from './sim/traits.js';
-import { ARCHETYPES, DEATHS, ST, SPLIT_D } from './sim/sim.js';
+import { DEATHS, ST, SPLIT_D, BARRIER_EASE, DIALS, STRIKES } from './sim/sim.js';
 import { ERAS } from './sim/world.js';
+import { EVENT_BY_ID } from './sim/events.js';
 import { LENSES, speciesCss, subCss } from './render/view.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = n => Math.round(n).toLocaleString('en-US');
 
-const DIFFICULTY = { sun: ['Hard', true], grazer: ['Steady', false], vent: ['Hard', true], hunter: ['Hard', true] };
-const PLAN_NAME = ['single cell', 'colony', 'swimmer', 'land crawler', 'beast'];
-const CAT_NAME = { move: 'Movement', sense: 'Senses', feed: 'Feeding', defend: 'Defence', attack: 'Attack', body: 'Body', repro: 'Breeding', mind: 'Mind', keystone: 'Keystone', shift: 'Selection', tactic: 'Windfall' };
-const GLYPH = {
-  move: '<path d="M4 16c4-9 12-9 16 0M4 16l3-1M4 16l1-3" />',
-  sense: '<path d="M2.500 12s3.500-6 9.500-6 9.500 6 9.500 6-3.500 6-9.500 6-9.500-6-9.500-6Z"/><circle cx="12" cy="12" r="2.600"/>',
-  feed: '<path d="M5 19c0-8 5-14 14-14 0 9-6 14-14 14ZM5 19l8-8"/>',
-  defend: '<path d="M12 3 5 6v6c0 4.500 3 7.500 7 9 4-1.500 7-4.500 7-9V6l-7-3Z"/>',
-  attack: '<path d="M6 4c2 6 2 10 0 16M18 4c-2 6-2 10 0 16M6 4l12 0M9 9h6"/>',
-  body: '<ellipse cx="12" cy="12" rx="8.500" ry="6.500"/><circle cx="13.500" cy="11.500" r="2.200"/>',
-  repro: '<ellipse cx="12" cy="13" rx="5.500" ry="7"/><path d="M9.500 11c.600-1.500 1.500-2.500 2.500-3"/>',
-  mind: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/><circle cx="12" cy="12" r="3"/>',
-  keystone: '<path d="m12 3 2.600 5.800 6.400.700-4.800 4.300 1.400 6.200L12 16.800 6.400 20l1.400-6.200L3 9.500l6.400-.700L12 3Z"/>',
-  shift: '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="7" cy="17" r="2" fill="currentColor"/>',
-  tactic: '<path d="M13 3 5 13.500h6L10 21l8-10.500h-6L13 3Z"/>',
+export const KINGDOM = { P: 'Plants', F: 'Fungi', A: 'Animals', M: 'Microbes' };
+const KINGDOM_ONE = { P: 'plant', F: 'fungus', A: 'animal', M: 'microbe' };
+const KINGDOM_NOTE = { P: 'make food and oxygen from light and nutrients', F: 'turn the dead back into nutrients', A: 'eat plants, fungi and each other', M: 'single cells, living every way there is' };
+const PLAN_NAME = {
+  M: ['single cell', 'single cell', 'single cell', 'single cell', 'single cell'],
+  P: ['single cell', 'algal colony', 'seaweed', 'land plant', 'seed plant'],
+  F: ['single cell', 'mould colony', 'hyphal mat', 'mycelium', 'mushroom'],
+  A: ['single cell', 'cell colony', 'swimmer', 'land crawler', 'warm-blooded beast'],
 };
-const glyph = cat => `<svg class="card-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GLYPH[cat] || GLYPH.body}</svg>`;
-const STATE_NAME = { [ST.IDLE]: 'resting', [ST.WANDER]: 'wandering', [ST.FORAGE]: 'feeding', [ST.HUNT]: 'hunting', [ST.FLEE]: 'fleeing', [ST.RALLY]: 'answering your call', [ST.MIGRATE]: 'seeking better ground', [ST.HERD]: 'rejoining the group', [ST.COURT]: 'seeking a mate' };
+const GUILD_NAME = ['light eater', 'rock eater', 'rot eater', 'grazer', 'hunter'];
+// What a species is, in a few words.
+export function describe(sp) {
+  if (sp.kingdom === 'M') return GUILD_NAME[sp.guild] + ', single cell';
+  if (sp.kingdom === 'A') return PLAN_NAME.A[sp.plan] + ', ' + (sp.guild === 4 ? 'hunter' : sp.guild === 3 ? 'grazer' : GUILD_NAME[sp.guild]);
+  return PLAN_NAME[sp.kingdom][sp.plan];
+}
 
-const LOSS = { sense: 'Duller senses', armor: 'Thinner hide', weapon: 'Blunter weapons', toxRes: 'Toxin sensitive', uvRes: 'Paler pigment', longevity: 'Short lived', camo: 'Conspicuous', immune: 'Weaker immunity', photo: 'Fading chloroplasts', chemo: 'Weaker rock eating', brain: 'Simpler reflexes' };
+const DIAL_INFO = {
+  temp: ['Temperature', 'cold', 'hot'], oxy: ['Oxygen', 'thin', 'rich'], salt: ['Salt and drought', 'fresh, wet', 'briny, dry'], sun: ['Sunlight', 'dim', 'fierce'],
+  tox: ['Toxins', 'clean', 'poisoned'], fert: ['Nutrients', 'poor', 'rich'], sea: ['Sea level', 'low', 'high'], mut: ['Radiation', 'calm', 'fierce'],
+};
+const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+export const TOOLS = {
+  raise: { n: 'Raise', icon: svg('<path d="M3 19 9 9l3.500 5 2.500-3 6 8Z"/><path d="M17 3v5M14.800 5 17 3l2.200 2"/>'), hint: 'Drag to push the ground up. A ridge across a sea divides whatever lives in it.' },
+  carve: { n: 'Carve', icon: svg('<path d="M3 9h5l2 8h4l2-8h5"/><path d="M12 3v6M9.800 7 12 9l2.200-2"/>'), hint: 'Drag to cut a channel. Water will split a landmass in two.' },
+  vent: { n: 'Vent', icon: svg('<path d="M4 20 9.500 9h5L20 20Z"/><path d="M10 6c0-1.500 1-1.500 1-3M14 6c0-1.500-1-1.500-1-3"/>'), hint: 'Tap to open a volcanic vent: heat, minerals, a home for rock eaters.' },
+  move: { n: 'Move', icon: svg('<path d="M12 3v18M3 12h18M12 3 9.500 5.500M12 3l2.500 2.500M12 21l-2.500-2.500M12 21l2.500-2.500M3 12l2.500-2.500M3 12l2.500 2.500M21 12l-2.500-2.500M21 12l-2.500 2.500"/>'), hint: 'Tap a crowd to lift up to 16 organisms. Tap again to set them down somewhere else.' },
+};
+const STATE_NAME = { [ST.IDLE]: 'resting', [ST.WANDER]: 'wandering', [ST.FORAGE]: 'feeding', [ST.HUNT]: 'hunting', [ST.FLEE]: 'fleeing', [ST.RALLY]: 'gathering', [ST.MIGRATE]: 'seeking better ground', [ST.HERD]: 'rejoining the group', [ST.COURT]: 'seeking a mate' };
+
+const LOSS = { sense: 'Duller senses', armor: 'Thinner hide', weapon: 'Blunter weapons', toxRes: 'Toxin sensitive', uvRes: 'Paler pigment', longevity: 'Short lived', camo: 'Conspicuous', immune: 'Weaker immunity', photo: 'Fading chloroplasts', chemo: 'Weaker rock eating', decomp: 'Weaker rot enzymes', brain: 'Simpler reflexes' };
 // A tracked mutation in words: which gene it moved, which way, how far.
-export function mutName(g, d, land) {
+export function mutName(g, d) {
   const gn = GENES[g];
   let name = d > 0 ? gn.up : gn.down;
-  if (gn.k === 'habitat' && land) name = d > 0 ? 'Landward' : 'Seaward';
+  if (gn.k === 'habitat') name = d > 0 ? 'Landward' : 'Seaward';
   if (!name) name = d < 0 && LOSS[gn.k] ? LOSS[gn.k] : (d > 0 ? 'More ' : 'Less ') + gn.n.toLowerCase();
   return name;
 }
@@ -45,10 +57,13 @@ export class UI {
     this.g = game;
     this.acc = 0;
     this.openSp = new Set();
-    this.archetype = 'grazer';
-    this.wasReady = false;
+    this.dialEls = {};
+    this.strikeEls = {};
+    this.toolEls = {};
+    this.lastToast = 0;
     this.bind();
-    this.buildStart();
+    this.buildWorld();
+    $('seedInput').value = randomSeed();
   }
 
   bind() {
@@ -57,43 +72,86 @@ export class UI {
     $('menuBtn').onclick = () => this.openMenu();
     $('menuClose').onclick = () => this.closeMenu();
     $('soundBtn').onclick = () => { g.sound.setOn(!g.sound.on); $('soundBtn').textContent = 'Sound: ' + (g.sound.on ? 'on' : 'off'); };
+    $('quietBtn').onclick = () => { if (!g.sim) return; g.sim.quiet = !g.sim.quiet; this.setQuiet(); };
     $('helpBtn').onclick = () => { $('help').hidden = !$('help').hidden; };
     $('quitBtn').onclick = () => { this.closeMenu(); g.quit(); };
     $('lensBtn').onclick = () => g.cycleLens();
-    $('signalBtn').onclick = () => g.toggleSignal();
-    $('findBtn').onclick = () => g.findKin();
+    $('shapeBtn').onclick = () => g.toggleShape();
+    $('worldBtn').onclick = () => g.toggleWorld();
+    $('worldClose').onclick = () => g.toggleWorld(false);
+    $('worldReset').onclick = () => { for (const k of DIALS) g.sim.setDial(k, 0); this.syncDials(true); };
+    $('findBtn').onclick = () => g.findNext();
     $('speciesBtn').onclick = $('census').onclick = $('eraBtn').onclick = () => this.openLife();
     $('lifeClose').onclick = () => this.closeLife();
-    $('evolveBtn').onclick = () => { if (g.sim && g.sim.canEvolve()) this.openDraft(); else this.toast({ kind: 'info', title: 'Not yet', text: 'The helix fills as your lineage survives and multiplies.' }, 2600); };
-    $('draftLater').onclick = () => this.closeDraft();
-    $('rerollBtn').onclick = () => { g.sim.reroll(); this.renderDraft(); };
-    for (const id of ['draft', 'life', 'menu']) $(id).addEventListener('pointerdown', e => { if (e.target === $(id)) { if (id === 'draft') this.closeDraft(); else if (id === 'life') this.closeLife(); else this.closeMenu(); } });
+    for (const id of ['life', 'menu']) $(id).addEventListener('pointerdown', e => { if (e.target === $(id)) { if (id === 'life') this.closeLife(); else this.closeMenu(); } });
     $('seedShuffle').onclick = () => { $('seedInput').value = randomSeed(); };
-    $('beginBtn').onclick = () => g.begin(this.archetype, $('seedInput').value.trim().toUpperCase() || randomSeed());
+    $('beginBtn').onclick = () => g.begin($('seedInput').value.trim().toUpperCase() || randomSeed());
     $('resumeBtn').onclick = () => g.resume();
   }
 
-  buildStart() {
-    $('seedInput').value = randomSeed();
-    const box = $('ancestors');
-    box.innerHTML = '';
-    for (const a of ARCHETYPES) {
+  // Tool buttons, climate sliders and strike buttons are built once.
+  buildWorld() {
+    const g = this.g;
+    const row = $('toolRow');
+    for (const [id, t] of Object.entries(TOOLS)) {
       const b = document.createElement('button');
-      b.type = 'button'; b.className = 'ancestor'; b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', a.id === this.archetype ? 'true' : 'false');
-      const [d, hard] = DIFFICULTY[a.id];
-      b.innerHTML = `<b>${esc(a.title)}</b><span>${esc(a.blurb)}</span><small class="${hard ? 'hard' : ''}">${d}</small>`;
-      b.onclick = () => { this.archetype = a.id; for (const x of box.children) x.setAttribute('aria-checked', x === b ? 'true' : 'false'); };
-      box.appendChild(b);
+      b.type = 'button'; b.className = 'tool-btn'; b.setAttribute('aria-pressed', 'false');
+      b.innerHTML = `${t.icon}<span>${t.n}</span>`;
+      b.onclick = () => g.setTool(g.tool === id ? null : id);
+      row.appendChild(b);
+      this.toolEls[id] = b;
+    }
+    const box = $('dials');
+    for (const k of DIALS) {
+      const [name, lo, hi] = DIAL_INFO[k];
+      const el = document.createElement('label');
+      el.className = 'dial';
+      el.innerHTML = `<span class="dial-top"><span>${name}</span><small>steady</small></span>
+        <input type="range" min="${k === 'mut' ? 0 : -100}" max="100" step="5" value="0" aria-label="${name}">
+        <span class="dial-ends"><span>${lo}</span><span>${hi}</span></span>`;
+      const input = el.querySelector('input');
+      input.oninput = () => { if (g.sim) { g.sim.setDial(k, +input.value / 100); this.syncDials(false); } };
+      box.appendChild(el);
+      this.dialEls[k] = { el, input, note: el.querySelector('small') };
+    }
+    const sb = $('strikes');
+    for (const id of STRIKES) {
+      const def = EVENT_BY_ID[id];
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'strike' + (def.good ? ' good' : ''); b.setAttribute('aria-pressed', 'false');
+      b.textContent = def.name;
+      b.onclick = () => g.armStrike(id);
+      sb.appendChild(b);
+      this.strikeEls[id] = b;
+    }
+  }
+
+  // Slider labels say where the planet is heading and whether it has got there yet.
+  syncDials(setInputs) {
+    const sim = this.g.sim;
+    if (!sim) return;
+    for (const k of DIALS) {
+      const d = this.dialEls[k], target = sim.dialTarget[k], now = sim.dial[k];
+      if (setInputs) d.input.value = Math.round(target * 100);
+      const moving = Math.abs(target - now) > 0.02;
+      d.note.textContent = Math.abs(target) < 0.02 && !moving ? 'steady' : (moving ? (target > now ? 'rising ' : 'falling ') : '') + (target > 0 ? '+' : target < 0 ? '−' : '') + Math.round(Math.abs(target) * 100);
+      d.el.classList.toggle('moved', Math.abs(target) >= 0.02 || moving);
     }
   }
 
   showStart(hasSave) {
     $('start').hidden = false; $('hud').hidden = true; $('interlude').hidden = true;
-    for (const id of ['draft', 'life', 'menu']) $(id).hidden = true;
+    for (const id of ['life', 'menu']) $(id).hidden = true;
     $('resumeBtn').hidden = !hasSave;
+    $('seedInput').value = randomSeed();
   }
-  showGame() { $('start').hidden = true; $('hud').hidden = false; $('interlude').hidden = true; $('toasts').innerHTML = ''; this.refresh(true); }
+  showGame() {
+    $('start').hidden = true; $('hud').hidden = false; $('interlude').hidden = true; $('toasts').innerHTML = '';
+    this.openSp.clear();
+    this.syncDials(true); this.setQuiet();
+    this.refresh();
+  }
+  setQuiet() { const s = this.g.sim; $('quietBtn').textContent = 'Natural disasters: ' + (s && s.quiet ? 'off' : 'on'); }
 
   // ── HUD ────────────────────────────────────────────────────────────────
 
@@ -101,13 +159,13 @@ export class UI {
     this.acc += dt;
     if (this.acc < 0.25) return;
     this.acc = 0;
-    this.refresh(false);
+    this.refresh();
   }
 
   refresh() {
-    const sim = this.g.sim;
+    const g = this.g, sim = g.sim;
     if (!sim || $('hud').hidden) return;
-    const w = sim.world, pl = sim.player;
+    const w = sim.world;
     $('eraName').textContent = w.era.name;
     const mya = sim.mya();
     $('clock').textContent = mya >= 1 ? fmt(mya) : mya > -1 ? 'Now' : fmt(-mya);
@@ -116,46 +174,54 @@ export class UI {
     $('season').style.background = s > 0.3 ? 'var(--amber)' : s < -0.3 ? '#bfe3ff' : 'var(--dim)';
     $('season').title = s > 0.3 ? 'Warm season' : s < -0.3 ? 'Cold season' : 'Mild season';
 
-    const alive = sim.aliveSpecies();
+    const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
     const bar = $('censusBar');
     while (bar.children.length > alive.length) bar.lastChild.remove();
     while (bar.children.length < alive.length) bar.appendChild(document.createElement('i'));
-    alive.sort((a, b) => (b.isPlayer - a.isPlayer) || b.pop - a.pop).forEach((sp, i) => {
-      bar.children[i].style.flexGrow = Math.max(1, sp.pop); bar.children[i].style.background = speciesCss(sp);
-    });
-    if (pl) {
-      $('plName').textContent = pl.genus + ' ' + pl.epithet;
-      let gen = 0, n = 0;
-      for (let i = 0; i < sim.n; i++) if (sim.asp[i] === pl.id) { gen += sim.agen[i]; n++; }
-      $('plStat').textContent = `${pl.pop} alive · generation ${n ? Math.round(gen / n) : 0} · ${pl.mods.sexual ? 'sexual' : 'clonal'}`;
-      $('plCause').innerHTML = this.causeLine(pl, sim, true);
-      const cost = sim.dnaCost(pl), frac = Math.min(1, pl.dna / cost);
-      $('dnaRing').style.strokeDashoffset = (175.9 * (1 - frac)).toFixed(1);
-      const ready = sim.canEvolve();
-      $('evolveBtn').classList.toggle('ready', ready);
-      $('evolveLabel').textContent = ready ? 'Mutate' : Math.round(frac * 100) + '%';
-      if (ready && !this.wasReady) this.g.sound.play('ready');
-      this.wasReady = ready;
+    alive.forEach((sp, i) => { bar.children[i].style.flexGrow = Math.max(1, sp.pop); bar.children[i].style.background = speciesCss(sp); });
+    $('plName').textContent = alive.length === 1 ? '1 species' : alive.length + ' species';
+    $('plStat').textContent = `${fmt(sim.alive)} alive · oxygen ${Math.round(w.o2 * 100)}%`;
+    const byK = { P: 0, F: 0, A: 0, M: 0 };
+    for (const sp of alive) byK[sp.kingdom] += sp.pop;
+    const gp = sim.guildPop;
+    const parts = [];
+    for (const k of ['P', 'F', 'A', 'M']) if (byK[k] > 0) parts.push(`<span>${KINGDOM[k].toLowerCase()} <b>${fmt(byK[k])}</b></span>`);
+    parts.push(`<span>hunters <b>${fmt(gp[4])}</b></span>`);
+    $('plCause').innerHTML = parts.join('');
+
+    // the ring around World drains while the planet settles after a strike
+    const left = Math.max(0, sim.strikeAt - sim.time), gap = 8;
+    $('strikeRing').style.strokeDashoffset = (175.9 * (1 - Math.min(1, left / gap))).toFixed(1);
+    if (!$('world').hidden) {
+      this.syncDials(false);
+      $('worldNext').textContent = left > 0 ? `settling, ${Math.ceil(left)}s` : 'ready';
+      for (const id of STRIKES) this.strikeEls[id].disabled = left > 0;
     }
+    if (!$('tools').hidden) this.setHint();
     this.refreshLegend();
     this.refreshInspect();
     if (!$('life').hidden) this.renderLife(false);
   }
 
-  causeLine(sp, sim, short) {
+  causeLine(sp, short) {
     let total = 0;
     const list = [];
     for (let k = 0; k < sp.deaths.length; k++) { total += sp.deaths[k]; if (sp.deaths[k] > 0.4) list.push([sp.deaths[k], k]); }
     if (total < 2.5 || !list.length) return short ? '' : 'Too few recent deaths to say.';
     list.sort((a, b) => b[0] - a[0]);
-    const name = k => (k === 9 && !sim.world.era.land ? 'wrong depth' : DEATHS[k]);
-    const part = e => `<b>${name(e[1])}</b> ${Math.round((e[0] / total) * 100)}%`;
+    const part = e => `<b>${DEATHS[e[1]]}</b> ${Math.round((e[0] / total) * 100)}%`;
     const top = list.slice(0, short ? 2 : 3).filter((e, i) => i === 0 || e[0] / total > 0.12).map(part).join(', ');
     return (short ? 'Dying of ' : 'Recent deaths: ') + top;
   }
 
+  selectedSpecies() {
+    const sim = this.g.sim, v = this.g.view;
+    if (!v.selected || v.selIndex < 0 || sim.asp[v.selIndex] < 0 || sim.aid[v.selIndex] !== v.selected) return null;
+    return sim.species[sim.asp[v.selIndex]];
+  }
+
   refreshLegend() {
-    const g = this.g, sim = g.sim, lens = LENSES[g.lens];
+    const g = this.g, lens = LENSES[g.lens];
     const el = $('legend');
     if (!lens || lens.k === 'none') { el.hidden = true; return; }
     el.hidden = false;
@@ -163,42 +229,45 @@ export class UI {
     $('legendLo').textContent = lens.lo; $('legendHi').textContent = lens.hi;
     const css = lens.ramp.map(c => `rgb(${c.map(v => Math.round(Math.min(1, v) * 255)).join(',')})`).join(',');
     $('legendRamp').style.background = `linear-gradient(90deg, ${css})`;
-    const pl = sim.player, mark = $('legendMark');
+    const sp = this.selectedSpecies(), mark = $('legendMark');
     let lo = null, hi = null;
-    if (pl && pl.pop > 0) {
-      const gm = k => pl.geneMean[GI[k]], m = pl.mods;
+    if (sp && sp.pop > 0) {
+      const gm = k => sp.geneMean[GI[k]], m = sp.mods;
       if (lens.k === 'temp') { lo = gm('thermo') - 0.23 - m.thermoTol; hi = gm('thermo') + 0.23 + m.thermoTol; }
       else if (lens.k === 'salt') { lo = gm('osmo') - 0.24 - m.osmoTol; hi = gm('osmo') + 0.24 + m.osmoTol; }
       else if (lens.k === 'oxy') { lo = gm('aerobic') - 0.3 - m.oxyTol; hi = gm('aerobic') + 0.3 + m.oxyTol; }
       else if (lens.k === 'tox') { lo = 0; hi = 0.2 + gm('toxRes') * 0.75 + m.tox; }
       else if (lens.k === 'uv') { lo = 0; hi = 0.3 + gm('uvRes') * 0.7 + m.uv; }
     }
-    if (lo === null) { mark.hidden = true; $('legendNote').textContent = lens.k === 'fert' ? 'where food grows' : 'feeds rock eaters'; }
+    const NOTE = { nutr: 'what plants build with', detr: 'what fungi live on', minerals: 'feeds rock eaters' };
+    if (lo === null) { mark.hidden = true; $('legendNote').textContent = NOTE[lens.k] || 'tap an organism to see its limits'; }
     else {
       lo = Math.max(0, lo); hi = Math.min(1, hi);
       mark.hidden = false; mark.style.left = (lo * 100).toFixed(1) + '%'; mark.style.width = ((hi - lo) * 100).toFixed(1) + '%';
-      $('legendNote').textContent = 'your kind is safe inside the outline';
+      $('legendNote').textContent = `${sp.epithet} copes inside the outline`;
     }
   }
 
   refreshInspect() {
     const g = this.g, sim = g.sim, v = g.view, el = $('inspect');
-    if (!v.selected || v.selIndex < 0 || sim.asp[v.selIndex] < 0 || sim.aid[v.selIndex] !== v.selected) { el.hidden = true; return; }
-    const i = v.selIndex, sp = sim.species[sim.asp[i]];
+    const sp = this.selectedSpecies();
+    if (!sp) { el.hidden = true; return; }
+    const i = v.selIndex;
     el.hidden = false;
     const e = Math.max(0, sim.ae[i] / sim.dmaxE[i]);
-    const rows = ['size', 'speed', 'sense', 'diet', 'armor', 'weapon'].map(k => {
+    const absorber = sim.dclass[i] < 2;
+    const rows = (absorber ? ['size', 'photo', 'chemo', 'decomp', 'armor', 'toxRes'] : ['size', 'speed', 'sense', 'diet', 'armor', 'weapon']).map(k => {
       const val = sim.genes[i * GENES.length + GI[k]];
       return `<span>${GENES[GI[k]].n}</span><div class="meter"><i style="width:${Math.round(val * 100)}%"></i></div>`;
     }).join('');
-    let state = STATE_NAME[sim.astate[i]] || '';
+    let state = sp.rooted ? 'rooted' : absorber ? 'drifting' : STATE_NAME[sim.astate[i]] || '';
     if (sim.adis[i] > 0) state += ', sick';
-    if (sim.astress[i] > sim.dup[i] * 0.3) state += ', suffering from ' + (sim.akind[i] === 9 && !sim.world.era.land ? 'wrong depth' : DEATHS[sim.akind[i]]);
+    if (sim.astress[i] > sim.dup[i] * 0.3) state += ', suffering from ' + DEATHS[sim.akind[i]];
     const sb = sp.subs[sim.asub[i]], subName = sb && sb.name && !sb.gone ? ' ' + sb.name : '';
     let carried = 0;
     for (let k = 0; k < GENES.length; k++) if (sim.atag[i * GENES.length + k]) carried++;
     el.innerHTML = `<div class="inspect-head"><em style="color:${subCss(sp, sim.asub[i])}">${esc(sp.genus)} ${esc(sp.epithet)}${esc(subName)}</em><span class="inspect-meta">gen ${sim.agen[i]}</span></div>
-      <div class="inspect-meta">${sp.isPlayer ? 'One of yours' : sp.lineage === sim.player.lineage ? 'Kin of yours' : 'Rival'} · ${state}</div>
+      <div class="inspect-meta">${esc(describe(sp))} · ${sp.pop} alive · ${state}</div>
       <div class="inspect-meta">${sp.mods.sexual ? 'Born of two parents' : 'A clone of its parent'}${carried ? ` · carries ${carried} tracked ${carried === 1 ? 'mutation' : 'mutations'}` : ''}</div>
       <div class="meter" title="Energy"><i style="width:${Math.round(e * 100)}%;background:${e < 0.25 ? 'var(--coral)' : 'var(--glow)'}"></i></div>
       <div class="gene-rows">${rows}</div>`;
@@ -206,9 +275,39 @@ export class UI {
 
   setSpeedLabel(speed) { const b = $('speedBtn'); b.innerHTML = speed === 0 ? 'II' : speed + '&times;'; b.classList.toggle('paused', speed === 0); }
   setLens(idx) { $('lensBtn').classList.toggle('on', idx > 0); $('lensLabel').textContent = idx ? LENSES[idx].n.split(' ')[0] : 'Lens'; this.refreshLegend(); }
-  setSignal(mode) { $('signalBtn').classList.toggle('scatter', mode === 1); $('signalLabel').textContent = mode === 1 ? 'Scatter' : 'Call'; }
 
-  toast(ev, ms = 6500) {
+  // Which panels are open, which tool is live, whether a strike is waiting for its target.
+  setMode() {
+    const g = this.g;
+    $('tools').hidden = !g.shapeOpen && !g.strike;
+    $('toolRow').hidden = !g.shapeOpen;
+    $('world').hidden = !g.worldOpen;
+    $('shapeBtn').setAttribute('aria-expanded', g.shapeOpen ? 'true' : 'false');
+    $('worldBtn').setAttribute('aria-expanded', g.worldOpen ? 'true' : 'false');
+    $('worldBtn').classList.toggle('armed', !!g.strike);
+    $('worldLabel').textContent = g.strike ? 'Aim' : 'World';
+    $('shapeLabel').textContent = g.tool ? TOOLS[g.tool].n : 'Shape';
+    for (const [id, b] of Object.entries(this.toolEls)) b.setAttribute('aria-pressed', g.tool === id ? 'true' : 'false');
+    for (const [id, b] of Object.entries(this.strikeEls)) b.setAttribute('aria-pressed', g.strike === id ? 'true' : 'false');
+    this.setHint();
+    if (g.worldOpen) this.syncDials(true);
+  }
+
+  setHint() {
+    const g = this.g, sim = g.sim;
+    let h = '';
+    if (g.strike) h = `Tap the world to aim: ${EVENT_BY_ID[g.strike].name.toLowerCase()}.`;
+    else if (g.tool === 'move' && sim && sim.hand.length) h = `Holding ${sim.hand.length}. Tap where to set them down.`;
+    else if (g.tool) h = TOOLS[g.tool].hint;
+    else if (g.shapeOpen) h = 'Pick a tool. Two fingers still pan and zoom.';
+    $('toolHint').textContent = h;
+  }
+
+  // prio 2: always shown. 1: skipped if another toast just went up. 0: only when things are quiet.
+  toast(ev, ms = 6500, prio = 2) {
+    const now = performance.now();
+    if (prio < 2 && now - this.lastToast < (prio === 1 ? 2500 : 9000)) return;
+    this.lastToast = now;
     const box = $('toasts');
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'toast ' + (ev.kind || 'info');
@@ -223,40 +322,9 @@ export class UI {
 
   flash() { const f = $('flash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on'))); }
 
-  // ── mutation draft ─────────────────────────────────────────────────────
-
-  openDraft() { this.g.setModal(true); $('draft').hidden = false; this.renderDraft(); }
-  closeDraft() { $('draft').hidden = true; this.g.setModal(false); }
-
-  renderDraft() {
-    const sim = this.g.sim, d = sim.getDraft(), box = $('cards');
-    box.innerHTML = '';
-    const all = d.cards.slice();
-    if (d.keystone) all.push(d.keystone);
-    for (const c of all) {
-      const el = document.createElement('article');
-      const key = c.type === 'keystone';
-      el.className = 'card r' + Math.min(3, c.rarity) + (key ? ' keystone' : '') + (c.locked ? ' locked' : '');
-      const chips = (c.chips || []).map(ch => `<li class="${ch.good ? '' : 'cost'}">${esc(ch.text)}</li>`).join('');
-      let note = '';
-      if (key) note = c.needsSex ? 'An animal body is built by an embryo. Your lineage needs sexual reproduction first.' : c.locked ? `Gather ${c.need - c.have} more ${c.need - c.have === 1 ? 'trait' : 'traits'} from this era first.` : 'Carries all life into the next age. The world will change.';
-      el.innerHTML = `<div class="card-main"><span class="card-cat">${glyph(c.cat)}${CAT_NAME[c.cat] || ''}</span>
-        <h3>${esc(c.name)}</h3><p>${esc(c.desc)}</p>${note ? `<p style="color:var(--amber)">${note}</p>` : ''}
-        <ul class="chips">${chips}</ul></div>
-        <button class="take" type="button" ${c.locked ? 'disabled' : ''}>${c.needsSex ? 'Needs sex' : c.locked ? `${c.have} / ${c.need}` : key ? 'Cross' : 'Take'}</button>`;
-      if (!c.locked) el.querySelector('.take').onclick = () => this.g.pick(c);
-      box.appendChild(el);
-    }
-    box.scrollTop = 0;
-    $('rerollBtn').disabled = d.rerolls <= 0;
-    $('rerollBtn').textContent = d.rerolls > 0 ? 'Reshuffle once' : 'Reshuffled';
-    const pl = sim.player;
-    $('draftNote').textContent = `Mutation ${pl.cards + 1} · ${pl.traits.length} traits so far`;
-  }
-
   // ── census ─────────────────────────────────────────────────────────────
 
-  openLife() { if (!this.g.sim) return; this.g.setModal(true); $('life').hidden = false; this.openSp.add(this.g.sim.playerIdx); this.renderLife(true); }
+  openLife() { if (!this.g.sim) return; this.g.setModal(true); $('life').hidden = false; this.renderLife(true); }
   closeLife() { $('life').hidden = true; this.g.setModal(false); }
 
   renderLife(full) {
@@ -272,56 +340,69 @@ export class UI {
       return;
     }
     box.innerHTML = '';
-    const pl = sim.player, land = sim.world.era.land;
-    const alive = sim.aliveSpecies().sort((a, b) => (b.isPlayer - a.isPlayer) || b.pop - a.pop);
-    const dead = sim.species.filter(s => s.extinctAt >= 0).sort((a, b) => b.extinctAt - a.extinctAt).slice(0, 10);
-    for (const sp of alive.concat(dead)) {
-      const isDead = sp.extinctAt >= 0;
-      const el = document.createElement('div');
-      el.className = 'sp' + (sp.isPlayer ? ' you' : '') + (isDead ? ' dead' : '');
-      el.dataset.id = sp.id;
-      const rel = sp.isPlayer ? 'Your lineage' : sp.lineage === pl.lineage ? 'Kin, split from your line' : 'Rival';
-      const parent = sp.parent >= 0 ? sim.species[sp.parent] : null;
-      const sub = isDead ? `Extinct. Lasted ${((sp.extinctAt - sp.born) / 60).toFixed(1)} min` : `${rel} · ${PLAN_NAME[sp.plan]}${parent ? ' · from ' + parent.genus[0] + '. ' + parent.epithet : ''}`;
-      el.innerHTML = `<button class="sp-head" type="button"><i class="sp-dot" style="background:${speciesCss(sp)}"></i>
-        <span class="sp-name"><em>${isDead ? '† ' : ''}${esc(sp.genus)} ${esc(sp.epithet)}</em><small>${sub}</small></span>
-        <span class="sp-pop">${isDead ? '' : '<canvas width="128" height="48"></canvas><span class="sp-n">' + sp.pop + '</span>'}</span></button>`;
-      if (!isDead) spark(el.querySelector('canvas'), sp.hist, speciesCss(sp));
-      if (this.openSp.has(sp.id) && !isDead) {
-        const body = document.createElement('div');
-        body.className = 'sp-body';
-        const traits = sp.traits.map(id => { const t = TRAIT_BY_ID[id]; return `<span class="${t.cat === 'keystone' ? 'key' : ''}">${esc(t.name)}</span>`; }).join('');
-        const genes = GENES.filter(gn => gn.k !== 'hue').map(gn => {
-          const lab = geneLabel(gn.k, land), v = sp.geneMean[GI[gn.k]];
-          return `<span>${esc(lab.lo)}</span><div class="meter" title="${esc(gn.n)}"><i style="width:${Math.round(v * 100)}%"></i></div><span>${esc(lab.hi)}</span>`;
-        }).join('');
-        body.innerHTML = `<div class="sp-causes">${this.causeLine(sp, sim, false)} · ${fmt(sp.births)} born · ${fmt(sp.kills)} kills</div>
-          <div class="sp-traits">${traits || '<span>No traits yet</span>'}</div>${this.heredity(sp, sim, land)}<div class="sp-genes">${genes}</div>`;
-        el.appendChild(body);
-      }
-      el.querySelector('.sp-head').onclick = () => { if (isDead) return; if (this.openSp.has(sp.id)) this.openSp.delete(sp.id); else this.openSp.add(sp.id); this.renderLife(true); if (sp.cx !== undefined) this.g.view.focus(sp.cx, sp.cy); };
-      box.appendChild(el);
+    const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
+    const dead = sim.species.filter(s => s.extinctAt >= 0).sort((a, b) => b.extinctAt - a.extinctAt).slice(0, 12);
+    const groups = ['P', 'F', 'A', 'M'].map(k => [k, alive.filter(s => s.kingdom === k)]).filter(g => g[1].length);
+    if (dead.length) groups.push(['X', dead]);
+    for (const [k, list] of groups) {
+      const h = document.createElement('h3');
+      h.className = 'life-group';
+      h.innerHTML = k === 'X' ? 'Lost <small>the most recent extinctions</small>' : `${KINGDOM[k]} <small>${KINGDOM_NOTE[k]}</small>`;
+      box.appendChild(h);
+      for (const sp of list) box.appendChild(this.speciesRow(sp, sim));
     }
   }
 
+  speciesRow(sp, sim) {
+    const isDead = sp.extinctAt >= 0;
+    const el = document.createElement('div');
+    el.className = 'sp' + (isDead ? ' dead' : '');
+    el.dataset.id = sp.id;
+    const parent = sp.parent >= 0 ? sim.species[sp.parent] : null;
+    const sub = isDead ? `Extinct ${KINGDOM_ONE[sp.kingdom]}. Lasted ${((sp.extinctAt - sp.born) / 60).toFixed(1)} min, peaked at ${sp.peak}` : `${describe(sp)}${parent ? ' · from ' + parent.genus[0] + '. ' + parent.epithet : ''}`;
+    el.innerHTML = `<button class="sp-head" type="button"><i class="sp-dot" style="background:${speciesCss(sp)}"></i>
+      <span class="sp-name"><em>${isDead ? '† ' : ''}${esc(sp.genus)} ${esc(sp.epithet)}</em><small>${esc(sub)}</small></span>
+      <span class="sp-pop">${isDead ? '' : '<canvas width="128" height="48"></canvas><span class="sp-n">' + sp.pop + '</span>'}</span></button>`;
+    if (!isDead) spark(el.querySelector('canvas'), sp.hist, speciesCss(sp));
+    if (this.openSp.has(sp.id) && !isDead) {
+      const body = document.createElement('div');
+      body.className = 'sp-body';
+      const traits = sp.traits.map(id => { const t = TRAIT_BY_ID[id]; return `<span class="${t.cat === 'keystone' ? 'key' : ''}">${esc(t.name)}</span>`; }).join('');
+      const genes = GENES.filter(gn => gn.k !== 'hue').map(gn => {
+        const lab = geneLabel(gn.k, true), v = sp.geneMean[GI[gn.k]];
+        return `<span>${esc(lab.lo)}</span><div class="meter" title="${esc(gn.n)}"><i style="width:${Math.round(v * 100)}%"></i></div><span>${esc(lab.hi)}</span>`;
+      }).join('');
+      body.innerHTML = `<div class="sp-causes">${this.causeLine(sp, false)} · ${fmt(sp.births)} born${sp.kills ? ' · ' + fmt(sp.kills) + ' kills' : ''}</div>
+        <div class="sp-traits">${traits || '<span>No traits yet</span>'}</div>${this.heredity(sp)}<div class="sp-genes">${genes}</div>`;
+      el.appendChild(body);
+    }
+    el.querySelector('.sp-head').onclick = () => {
+      if (isDead) return;
+      if (this.openSp.has(sp.id)) this.openSp.delete(sp.id); else this.openSp.add(sp.id);
+      this.renderLife(true);
+      if (sp.cx !== undefined) this.g.view.focus(sp.cx, sp.cy);
+    };
+    return el;
+  }
+
   // Reproduction, tracked mutations and subspecies for one species in the census.
-  heredity(sp, sim, land) {
+  heredity(sp) {
     const lost = Math.max(0, sp.arisen - sp.fixedN - sp.segregating);
     let h = `<div class="sp-her"><h4>${sp.mods.sexual ? 'Sexual reproduction' : 'Clonal reproduction'}</h4>
-      <p>${sp.mods.sexual ? 'Two parents, genes reshuffled in every child, mutations four times as often.' : 'Each child is a near copy of one parent. Change comes slowly, one lineage at a time.'}</p>
+      <p>${sp.mods.sexual ? 'Two parents, genes reshuffled in every child, large mutations four times as often.' : 'Each child is a near copy of one parent. Change comes slowly, one lineage at a time.'}</p>
       <p class="sp-count"><b>${fmt(sp.arisen)}</b> mutations arose · <b>${fmt(lost)}</b> lost · <b>${sp.segregating}</b> spreading · <b>${sp.fixedN}</b> fixed</p>`;
     if (sp.spread.length) {
-      h += '<div class="sp-mut">' + sp.spread.map(a => `<span>${esc(mutName(a.g, a.d, land))} <small>${mutAmt(a.d)}</small></span><div class="meter"><i style="width:${Math.round(a.f * 100)}%"></i></div><span>${Math.round(a.f * 100)}%</span>`).join('') + '</div>';
+      h += '<div class="sp-mut">' + sp.spread.map(a => `<span>${esc(mutName(a.g, a.d))} <small>${mutAmt(a.d)}</small></span><div class="meter"><i style="width:${Math.round(a.f * 100)}%"></i></div><span>${Math.round(a.f * 100)}%</span>`).join('') + '</div>';
     }
     if (sp.fixed.length) {
-      h += '<p class="sp-fixed">Fixed: ' + sp.fixed.slice(-4).reverse().map(f => `${esc(mutName(f.g, f.d, land))} <small>${mutAmt(f.d)}, ${f.gens} gen</small>`).join(' · ') + '</p>';
+      h += '<p class="sp-fixed">Fixed: ' + sp.fixed.slice(-4).reverse().map(f => `${esc(mutName(f.g, f.d))} <small>${mutAmt(f.d)}, ${f.gens} gen</small>`).join(' · ') + '</p>';
     }
     const subs = sp.subs.map((sb, k) => ({ sb, k })).filter(x => x.k > 0 && !x.sb.gone);
     if (subs.length) {
       h += '<h4>Subspecies</h4><div class="sp-subs">';
       h += `<span><i class="sp-dot" style="background:${subCss(sp, 0)}"></i><em>${esc(sp.epithet)} ${esc(sp.epithet)}</em></span><span>${sp.subs[0].pop}</span><span>original stock</span>`;
       for (const { sb, k } of subs) {
-        const pct = Math.min(100, Math.round(100 * sb.div / SPLIT_D));
+        const pct = Math.min(100, Math.round(100 * (sb.div || 0) / (SPLIT_D * (sb.barrier ? BARRIER_EASE : 1))));
         h += `<span><i class="sp-dot" style="background:${subCss(sp, k)}"></i><em>${esc(sp.epithet)} ${esc(sb.name)}</em></span><span>${sb.pop}</span><div class="meter" title="Divergence from the original stock"><i style="width:${pct}%;background:var(--amber)"></i></div>`;
       }
       h += '</div><p class="sp-count">The bar shows how far each has drifted toward becoming a species of its own.</p>';
@@ -331,7 +412,7 @@ export class UI {
 
   // ── menu ───────────────────────────────────────────────────────────────
 
-  openMenu() { this.g.setModal(true); $('menu').hidden = false; $('seedNote').textContent = this.g.sim ? `World ${this.g.seedText} · your progress saves on this device as you play.` : ''; }
+  openMenu() { this.g.setModal(true); $('menu').hidden = false; this.setQuiet(); $('seedNote').textContent = this.g.sim ? `World ${this.g.seedText} · it saves on this device as you play.` : ''; }
   closeMenu() { $('menu').hidden = true; this.g.setModal(false); }
 
   // ── interludes ─────────────────────────────────────────────────────────
@@ -343,36 +424,40 @@ export class UI {
     $('interBtn').onclick = () => { $('interlude').hidden = true; onButton(); };
     $('interAlt').hidden = !alt;
     if (alt) { $('interAlt').textContent = alt; $('interAlt').onclick = () => { $('interlude').hidden = true; onAlt(); }; }
-    for (const id of ['draft', 'life', 'menu']) $(id).hidden = true;
+    for (const id of ['life', 'menu']) $(id).hidden = true;
     $('interlude').hidden = false;
     $('interlude').scrollTop = 0;
   }
 
-  eraInterlude(sim, onDone) {
-    const era = sim.world.era, prev = ERAS[sim.eraIdx - 1];
-    const lede = ['', 'Cells that stayed together have become bodies. Size is now a weapon, and a meal.',
-      'A head, a gut and a nerve cord. The seas fill with things that chase and things that flee.',
-      'Plants have greened the shore. Whatever can breathe air has a continent to itself, for now.',
-      'Warm blood runs through a colder, harsher world. The clever and the quick inherit it.'][sim.eraIdx];
-    const rows = sim.aliveSpecies().sort((a, b) => (b.isPlayer - a.isPlayer) || b.pop - a.pop).map(sp => ({
-      color: speciesCss(sp), html: `<em>${esc(sp.genus)} ${esc(sp.epithet)}</em>`, value: sp.isPlayer ? 'you' : PLAN_NAME[sp.plan],
-    }));
-    this.interlude({ kicker: `${fmt(prev.mya - era.mya)} million years later`, title: era.name, lede, rows, button: 'Enter the ' + era.name, onButton: onDone });
+  speciesRows(sim) {
+    return sim.aliveSpecies().sort((a, b) => b.pop - a.pop).map(sp => ({ color: speciesCss(sp), html: `<em>${esc(sp.genus)} ${esc(sp.epithet)}</em>`, value: describe(sp) }));
   }
 
-  ending(sim, won, onNew, onContinue) {
-    const pl = sim.player, st = sim.stats;
+  eraInterlude(sim, by, onDone) {
+    const era = sim.world.era;
+    const lede = ['', 'Cells that stayed together have become bodies. From here the light eaters, the rot eaters and the eaters of others go their separate ways.',
+      'Tissues and organs: fronds, threads, a gut and a nerve cord. The seas fill with things that grow, things that rot and things that chase.',
+      'Something has left the water. Bare rock will not stay bare for long.',
+      'Seeds, mushrooms and warm blood. The world is as crowded as it has ever been.'][sim.eraIdx];
+    this.interlude({ kicker: by ? `First reached by ${by.genus} ${by.epithet}` : 'A new age', title: era.name, lede, rows: this.speciesRows(sim), button: 'Carry on', onButton: onDone });
+  }
+
+  sapience(sim, sp, onDone) {
+    this.interlude({ kicker: 'A mind wakes', title: 'Sapience', lede: `Something descended from a single cell looks up and asks where it came from. ${sp.genus} ${sp.epithet} has an answer now. The planet is still yours to turn.`, rows: this.speciesRows(sim), button: 'Carry on', onButton: onDone });
+  }
+
+  ending(sim, onNew) {
+    const st = sim.stats;
     const mins = Math.floor(sim.time / 60), secs = Math.floor(sim.time % 60);
     const rows = [
       { html: 'Reached', value: sim.world.era.name },
       { html: 'Deep time crossed', value: fmt(ERAS[0].mya - sim.mya()) + ' million years' },
-      { html: 'Largest population', value: fmt(st.peak) },
-      { html: 'Mutations chosen', value: fmt(st.cards) },
-      { html: 'Species outlived', value: fmt(Math.max(0, st.extinctions - (won ? 0 : 1))) },
-      { html: 'Time played', value: `${mins}:${String(secs).padStart(2, '0')}` },
+      { html: 'Most alive at once', value: fmt(st.peak) },
+      { html: 'Species that ever lived', value: fmt(sim.species.length) },
+      { html: 'Births', value: fmt(st.births) },
+      { html: 'Time watched', value: `${mins}:${String(secs).padStart(2, '0')}` },
     ];
-    if (won) this.interlude({ kicker: 'A mind wakes', title: 'Sapience', lede: `Something descended from a single cell looks up and asks where it came from. ${pl.genus} ${pl.epithet} has an answer now. The world keeps turning, if you want to keep it.`, rows, button: 'Keep going', onButton: onContinue, alt: 'Start a new lineage', onAlt: onNew });
-    else this.interlude({ kicker: 'Extinction', title: 'The line ends', lede: `The last ${pl.genus} ${pl.epithet} is gone, and with it everything it might have become. Most lineages end this way. The world does not notice.`, rows, button: 'Start a new lineage', onButton: onNew });
+    this.interlude({ kicker: 'Extinction', title: 'Nothing is left', lede: 'The last living thing on this planet has died. Rock, water and weather carry on without an audience.', rows, button: 'Begin a new world', onButton: onNew });
   }
 }
 

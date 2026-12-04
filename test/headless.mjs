@@ -1,56 +1,44 @@
-// Headless balance run: node test/headless.mjs [archetype] [seed] [seconds]
-import { Sim, DEATHS } from '../src/sim/sim.js';
+// Headless run of a whole world: node test/headless.mjs [seed] [seconds] [q]
+// Nobody touches anything; this is what life does with the planet left alone.
+import { Sim, GUILDS } from '../src/sim/sim.js';
 
-const arch = process.argv[2] || 'grazer';
-const seed = Number(process.argv[3] || 777);
-const secs = Number(process.argv[4] || 900);
-const quiet = process.argv[5] === 'q';
-const sim = new Sim({ seed, archetype: arch });
+const seed = Number(process.argv[2] || 777);
+const secs = Number(process.argv[3] || 900);
+const quiet = process.argv[4] === 'q';
+const sim = new Sim({ seed });
 const dt = 1 / 30;
-let nextLog = 0, t0 = Date.now(), steps = 0, eraAt = 0;
-const her = { subs: 0, fromSub: 0, splits: 0, blended: 0, fixedPl: [], sexAt: -1 };
+let nextLog = 0, t0 = Date.now(), steps = 0;
+const her = { subs: 0, fromSub: 0, forms: 0, leaps: 0, traits: 0, fixed: 0, eras: [], kingdoms: [] };
+const avg = a => { let s = 0; for (const v of a) s += v; return s / a.length; };
 while (sim.time < secs && !sim.over) {
   sim.step(dt); steps++;
   for (const ev of sim.out) {
     if (ev.t === 'subspecies') her.subs++;
-    if (ev.t === 'speciation') { her.splits++; if (ev.fromSub) her.fromSub++; }
-    if (ev.t === 'fixed') her.fixedPl.push(ev);
-    if (ev.t === 'toast' && ev.title === 'A subspecies blends back') her.blended++;
+    if (ev.t === 'speciation') { if (ev.fromSub) her.fromSub++; else if (ev.leap) her.leaps++; else her.forms++; }
+    if (ev.t === 'trait') her.traits++;
+    if (ev.t === 'fixed') her.fixed++;
+    if (ev.t === 'era') her.eras.push(sim.time | 0);
+    if (ev.t === 'kingdom' && ev.first) her.kingdoms.push(ev.k + '@' + (sim.time | 0));
     if (quiet) continue;
-    if (ev.t === 'subspecies') { const sp = sim.species[ev.sp], sb = sp.subs[ev.k]; console.log(`   subspecies: ${sp.epithet} ${sb.name} pop ${sb.pop} gap ${sb.div.toFixed(3)} fst ${sb.fst.toFixed(2)}`); }
-    if (ev.t === 'fixed') console.log(`   fixed in player: gene ${ev.g} ${ev.d > 0 ? '+' : ''}${ev.d} after ${ev.took.toFixed(0)}s / ${ev.gens} gens at pop ${ev.pop}`);
-    if (ev.t === 'era') console.log(`== ERA ${ev.idx} ${sim.world.era.name} at ${sim.time.toFixed(0)}s`);
-    if (ev.t === 'gameover') console.log('== GAME OVER at', sim.time.toFixed(0));
-    if (ev.t === 'heir') console.log('== HEIR takes over at', sim.time.toFixed(0));
-    if (ev.t === 'speciation') console.log(`   speciation: ${sim.species[ev.parent].epithet} -> ${sim.species[ev.child].epithet}${ev.fromSub ? ' (from subspecies)' : ''}`);
-    if (ev.t === 'toast' && ev.kind !== 'info') console.log(`   [${ev.title}]`);
+    if (ev.t === 'era') console.log(`== AGE ${ev.idx} ${sim.world.era.name} at ${sim.time.toFixed(0)}s`);
+    if (ev.t === 'kingdom') console.log(`   kingdom ${ev.k}${ev.first ? ' (first)' : ''}: ${sim.species[ev.sp].epithet}`);
+    if (ev.t === 'gameover') console.log('== ALL LIFE EXTINCT at', sim.time.toFixed(0));
+    if (ev.t === 'extinct') console.log(`   extinct: ${sim.species[ev.sp].epithet}`);
+    if (ev.t === 'speciation') console.log(`   speciation: ${sim.species[ev.parent].epithet} -> ${sim.species[ev.child].epithet}${ev.fromSub ? ' (from subspecies)' : ' (' + ev.trait + ')'}`);
     if (ev.t === 'win') console.log('== SAPIENCE at', sim.time.toFixed(0));
   }
   sim.out.length = 0;
-  if (sim.canEvolve()) {
-    const d = sim.getDraft();
-    let card = d.cards.find(c => c.type === 'trait') || d.cards[0];
-    if (d.keystone && !d.keystone.locked && sim.time - eraAt > 150) { card = d.keystone; eraAt = sim.time; }
-    if (card.id === 'sex') her.sexAt = sim.time | 0;
-    sim.pickCard(card);
-  }
   if (sim.time >= nextLog && !quiet) {
     nextLog += 30;
-    const sp = sim.aliveSpecies().map(s => `${s.isPlayer ? '*' : ''}${s.epithet.slice(0, 6)}:${s.pop}(t${s.traits.length})`).join(' ');
-    const pl = sim.player;
-    const dc = pl.deaths.map((v, i) => [v, DEATHS[i]]).filter(a => a[0] > 0.5).sort((a, b) => b[0] - a[0]).slice(0, 3).map(a => `${a[1]} ${a[0].toFixed(0)}`).join(', ');
-    console.log(`${String(sim.time.toFixed(0)).padStart(4)}s e${sim.eraIdx} alive ${String(sim.alive).padStart(3)} food ${String(sim.fcount).padStart(3)} | ${sp} | deaths: ${dc}`);
+    const w = sim.world;
+    const sp = sim.aliveSpecies().map(s => `${s.kingdom}${s.plan}${GUILDS[s.guild][0]}:${s.pop}`).join(' ');
+    console.log(`${String(sim.time.toFixed(0)).padStart(4)}s e${sim.eraIdx} prod ${String(sim.nClass[0]).padStart(3)} dec ${String(sim.nClass[1]).padStart(3)} mot ${String(sim.nClass[2]).padStart(3)} land ${sim.nClass[3]}/${sim.nClass[4]}/${sim.nClass[5]} food ${String(sim.fcount).padStart(3)} o2 ${w.o2.toFixed(2)} nutr ${avg(w.nutr).toFixed(2)} detr ${avg(w.detr).toFixed(1)} P ${sim.photoRate.toFixed(0)} | ${sp}`);
   }
 }
 const ms = Date.now() - t0;
-console.log(`RESULT arch=${arch} seed=${seed} t=${sim.time.toFixed(0)} era=${sim.eraIdx} over=${sim.over} heirs=${sim.stats.heirs} playerPop=${sim.player.pop} alive=${sim.alive} species=${sim.aliveSpecies().length} total=${sim.species.length} | ${(ms / steps).toFixed(3)} ms/step`);
-{
-  let arisen = 0, fixed = 0, seg = 0;
-  for (const sp of sim.species) { arisen += sp.arisen; fixed += sp.fixedN; if (sp.extinctAt < 0) seg += sp.segregating; }
-  const pl = sim.player, took = her.fixedPl.map(e => e.took), gens = her.fixedPl.map(e => e.gens);
-  const mean = a => a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '-';
-  console.log(`HEREDITY mutations arisen=${arisen} fixed=${fixed} (${(100 * fixed / Math.max(1, arisen)).toFixed(1)}%) segregating=${seg} | player: cards=${pl.cards} sexAt=${her.sexAt} arisen=${pl.arisen} fixed=${her.fixedPl.length} meanTook=${mean(took)}s meanGens=${mean(gens)} | subspecies formed=${her.subs} blended=${her.blended} speciations=${her.splits} (fromSub ${her.fromSub})`);
-}
+const al = sim.aliveSpecies();
+console.log(`RESULT seed=${seed} t=${sim.time.toFixed(0)} age=${sim.eraIdx} over=${sim.over} alive=${sim.alive} species=${al.length} total=${sim.species.length} guilds=${sim.guildPop.join('/')} kingdoms=${['M', 'P', 'F', 'A'].map(k => k + al.filter(s => s.kingdom === k).length).join(' ')} o2=${sim.world.o2.toFixed(2)} | ${(ms / steps).toFixed(3)} ms/step`);
+console.log(`HEREDITY subspecies=${her.subs} speciations: fromSub=${her.fromSub} newForm=${her.forms} newBodyPlan=${her.leaps} traitSweeps=${her.traits} fixed=${her.fixed} ages@${her.eras.join(',')} firsts=${her.kingdoms.join(' ')} plans=${al.map(s => s.kingdom + s.plan).join(' ')}`);
 // save/load round trip
 const json = JSON.stringify(sim.serialize());
 const back = Sim.deserialize(JSON.parse(json));
