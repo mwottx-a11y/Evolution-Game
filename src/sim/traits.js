@@ -32,7 +32,7 @@ export const TRAITS = [
   T('vacuole', 'Gas vacuoles', 0, 'move', 1, 'Buoyancy bubbles let the cell hold any depth.', { habTol: 0.18 }),
   T('quorum', 'Quorum sensing', 0, 'mind', 2, 'Chemical gossip lets a crowd act as one.', { herd: 0.5, sense: 1.1 }, MA),
   T('fission', 'Rapid fission', 0, 'repro', 1, 'Divides at the first opportunity.', { repro: 1.3 }),
-  T('sex', 'Sexual reproduction', 0, 'repro', 2, 'Two parents shuffle their genes into every child when a partner is near, and it buds alone when none is. Where the parents differ, the child has some traits from each. Shuffled young are harder for a sickness to learn.', { sexual: true, immune: 0.12 }),
+  T('sex', 'Sexual reproduction', 0, 'repro', 2, 'Two parents shuffle their genes into every child when a partner is near, and it buds alone when none is. Where the parents differ, the child has some traits from each. Shuffled young are harder for a sickness to learn.', { sexual: true, immune: 0.12, life: 1.2 }),
 
   // ── Tier 1: colonies ───────────────────────────────────────────────────
   T('specialised', 'Specialised cells', 1, 'body', 2, 'Some cells feed, some defend, some breed.', { upkeep: 0.88, energy: 1.2 }),
