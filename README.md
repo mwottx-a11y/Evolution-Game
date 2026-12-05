@@ -54,7 +54,9 @@ follows the edge of the dish as it grows. Keys on desktop: space (speed), `s` (s
 - **New ways of living start in one cell.** A free-living grazer cell can be born with chloroplasts (it
   eats light), with enzymes for rot, with the chemistry to burn vent minerals (only near a vent), or
   with the means to engulf its neighbours. Whether that one cell leaves a lineage is up to the world.
-- **Kingdoms.** A cell line whose newborn has cell adhesion commits to a kingdom by how it makes its
+- **Sex comes before bodies.** Only a line that already has sexual reproduction can take the step to
+  many cells, so everything with a body has two parents when a partner is in reach.
+- **Kingdoms.** A sexual cell line whose newborn has cell adhesion commits to a kingdom by how it makes its
   living: light eaters become **plants**, rot eaters **fungi**, grazers and hunters **animals**. Rock eaters
   stay microbes. Each kingdom has its own ladder of four body plans (for example alga → seaweed → land
   plant → seed plant) and its own traits; from the second plan up, plants and fungi are rooted.
@@ -116,6 +118,10 @@ this:
   only through intermediate forms; when those die out, the species has become two. This is the biological
   species concept (species as groups that can interbreed) applied literally.
 - With no partner in reach, a sexual organism still divides alone.
+- **Sex is a gate.** Cell adhesion, the first step to a body, can only arise in a line that already has
+  sex. In life the order was the same: the common ancestor of plants, fungi and animals was a sexual
+  single cell (stated from memory; not looked up for this version). Without the gate sex stayed rare
+  and none of the above was ever seen (see the measurements).
 
 What this borrows from, and where it departs:
 
@@ -205,43 +211,49 @@ node test/mix.mjs                                 # breed two sexual forms 4,000
 Everything below is from this version of the code. "Untouched" means no player input, natural disasters on.
 
 - **Twelve untouched worlds, 40 minutes each (seeds 1, 2, 3, 5, 7, 8, 11, 13, 17, 19, 23, 29).** All twelve
-  were alive at the end with 854–1,062 organisms; plants, fungi and animals were alive in all twelve, and
-  so was the original, unchanged cell line.
-  **Heredity:** each world saw 368–582 newborns with a new trait. 68–79 % of those lines died out without
-  ever reaching ten carriers, 58–134 became established, 13–27 traits went on to be fixed in their species,
-  and 24–33 species existed at one time or another.
-  **Sex:** 1–14 % of births had two parents (168–2,475 of 12,598–24,420). 4–216 children per world got a
-  mix of their parents' traits. Only 0–3 per world were combinations that no living line had, and just two
-  of those, in two worlds, went on to establish. At the end 2–30 % of organisms were sexual and 0–6
-  species of about 24 were wholly sexual. **No species split because its lines had become too different to
-  breed**: that rule exists and is tested, but nothing reached it in 40 minutes.
-  **Land:** every world ended with plants on land (85–208); the first appeared after 15–35 minutes. Seven
-  had fungi on land and **none had animals on land** (two of twelve did in the sweep before trait mixing;
-  twelve worlds cannot say whether that is the change or chance).
-  **Pace:** the second age came at 5–14 minutes, the third at 10–24, the fourth at 15–32, and the last in
-  two worlds of twelve (31–33 minutes). The view reached the whole planet at 18–33 minutes. **Hunters**
-  were present 70–100 % of the time after the first seven minutes.
-- **Pace varies a great deal by world.** Twelve more worlds (seeds 101–112) checked at 15 minutes: one was
-  still single cells only, five were in the second age, three in the third, two in the fourth and one
-  had reached the last.
-- **This is slower than the version before it**, which conjured founding populations where a way of life
-  was missing: there the last age arrived in every world by 32 minutes and all twelve had land animals.
-  That difference is the cost of starting every change in one individual.
-- **The first five minutes of 100 worlds (seeds 1–100).** None died and none fell below six organisms after
-  the first half minute. 16 cells by about 32 s. Light eaters were established by five minutes in 77
-  worlds; in the other 23 the dish was still all grazers living on soup.
+  were alive at the end with 615–1,164 organisms, and so was the original, unchanged cell line. Plants and
+  fungi were alive in all twelve; **animals in ten** (two had none, two more had fewer than ten).
+  **Heredity:** each world saw 353–509 newborns with a new trait. 72–80 % of those lines died out without
+  ever reaching ten carriers, 33–95 became established, 7–32 traits went on to be fixed in their species,
+  and 19–29 species existed at one time or another.
+  **Sex:** 17–64 % of births had two parents. 145–1,608 children per world got a mix of their parents'
+  traits; 4–39 of them were combinations that no living line had, and 1–7 of those per world went on to
+  establish. At the end 47–99 % of organisms were sexual. A species split because its lines had become too
+  different to breed eight times, in seven of the twelve worlds.
+  **Land:** nine worlds ended with plants on land (82–207); the first appeared after 12–38 minutes. Three
+  had fungi on land and **one had animals on land**.
+  **Pace:** the second age came at 3–17 minutes (half of them after 12), the third at 7–28, the fourth at
+  12–38 in eleven worlds, and the last in six (21–36 minutes). The view reached the whole planet at
+  16–40 minutes in eleven worlds. **Hunters** were present 29–100 % of the time after the first seven
+  minutes.
+- **What the gate cost and bought.** The same twelve worlds without the gate (sex optional everywhere):
+  1–14 % of births had two parents, 0–3 new combinations per world, no splits by incompatibility; but
+  first colonies at 5–14 minutes, land plants in all twelve and animals alive in all twelve. Three versions
+  of the gate were swept before this one. Requiring sex before the *second* body plan instead left two of
+  six worlds stuck. The gate alone left animals missing in seven of twelve, because sexual grazers stayed
+  at 0–3 cells while sexual light eaters ran to a hundred; the longer life and the higher rate of sex
+  arising (see below) are there to fix that, and they are thumbs on the scale.
+- **This is slower than the version that conjured founding populations** where a way of life was missing:
+  there the last age arrived in every world by 32 minutes and all twelve had land animals. That
+  difference is the cost of starting every change in one individual.
+- **The first five minutes of 100 worlds (seeds 1–100).** None died; one dipped below six organisms after
+  the first half minute. 16 cells by about 32 s. Light eaters were established by five minutes in 67
+  worlds; in the other 33 the dish was still all grazers living on soup.
 - **Dividing a population (`test/split.mjs`).** Not rerun for this version. In the previous one a ridge had
   no detectable effect on speciation (two of four ridged species split within ten minutes, three of four
   controls did).
-- **Why sex stays uncommon.** A sexual line is one line among dozens and nothing makes it sweep. Giving
-  two-parent offspring 14–25 % cheaper upkeep, or 25–50 % longer lives, or removing the partner's cost,
-  changed the sexual share by less than the difference between one world and the next (four worlds, 30
-  minutes each), so none of those was kept. What decides it is which lines happen to become ancestors.
-- **In a browser.** Headless Chromium at phone size (390×844 and an emulated iPhone 13): the first mutant
-  newborn and its note, the Variations list in the Life sheet, the tool buttons, the first "child of two
-  parents" note, a world stepped to 41 minutes (24 species in 99 variant lines), and save and resume all
-  ran with no console errors. It has
-  **not** been run on a physical phone, and nobody has played a full session by hand.
+- **Sex confers no advantage the simulation can find by itself.** Before the gate, giving two-parent
+  offspring 14–25 % cheaper upkeep, or 25–50 % longer lives, or removing the partner's cost, changed the
+  sexual share by less than the difference between one world and the next (four worlds, 30 minutes
+  each). Sexual lines in single cells established about as often as a neutral trait would (6 %, against
+  roughly a quarter for useful traits); with the 20 % longer life now attached to the trait itself that
+  rose to about 11 %.
+- **In a browser.** Headless Chromium at phone size (390×844; the tool buttons also on an emulated iPhone
+  13 in an earlier build): the first mutant newborn and its note, the first "child of two parents" note
+  at five minutes, "two lines in one child" at 14, a combination reported spreading at 24, the Variations
+  list in the Life sheet, a world stepped to 41 minutes (24 species in 88 variant lines, 21 of them wholly
+  sexual), and save and resume all ran with no console errors. It has **not** been run on a physical
+  phone, and nobody has played a full session by hand.
 - **Not measured.** How often a world dies on its own over hours; whether
   plants measurably suffer when decomposers are removed; the effect of each climate slider; frame rate on
   real devices.
@@ -255,6 +267,11 @@ This is a simulation with thumbs on it. The ones that matter:
   time, a free-living grazer cell draws one of the four new ways of living 45 % of the time, sex and
   top-tier traits are several times likelier than their neighbours, and single cells sometimes copy a
   trait from another species (gene transfer, 15 %).
+- **Sex is made to happen.** Three thumbs, all there so that bodies of every kingdom arrive: a single cell
+  without sex draws it as 35 % of its new traits; any line with sex lives 20 % longer (offered as mending
+  damaged genes against a partner's copy, which is one real hypothesis for why sex exists, not a settled
+  one); and cell adhesion cannot arise without it. Sex still starts in one newborn each time and most of
+  those lines still die out.
 - **A simulated cell stands for a multitude.** With a thousand organisms instead of trillions, realistic
   per-birth rates would show nothing in a lifetime, so about one birth in ten carries a new trait.
 - **Only so many lines can be followed.** At most 128 variant lines exist at once (48 not yet established,
@@ -262,10 +279,10 @@ This is a simulation with thumbs on it. The ones that matter:
   from the per-species limit, and a sexual species may hold four more for mixes. A child whose mix cannot
   be given a line of its own is built like one parent instead.
 - **"Too different to breed" is a chosen number**: two traits. One would rule out every new combination;
-  three was never reached in testing.
-- **At most 16 species**, plus 8 more for lines that are a different kind of thing from their parent. Worlds
-  sit at that ceiling of 24 from about the twentieth minute, so late on a new species usually has to wait
-  for an old one to die.
+  three was never reached in testing before the gate and has not been tried since.
+- **At most 16 species**, plus 8 more for lines that are a different kind of thing from their parent, and
+  up to 28 when a sexual line has become unable to breed with the rest of its species. Worlds sit near
+  24 late on, so a new species usually has to wait for an old one to die.
 - **Cell adhesion is made worth having** (cheaper upkeep, longer life, more reserves). Without that, no
   colonial newborn ever left a lineage in testing.
 - **A newborn with a new way of living gets its genes moved** 85 % of the way to that way of life, and the
@@ -302,19 +319,17 @@ sweeps that gave a whole species a trait at once.
 
 ## Known rough edges
 
-- **It is slow at 1×.** Expect the first colonies after 5–14 minutes, the first land plants after 12–39,
-  and land animals only sometimes within 40. The speed button goes to 4×.
-- **Some worlds wait a long time for light eaters.** In about a quarter there are none at five minutes,
+- **It is slow at 1×.** Expect the first colonies after 3–17 minutes, the first land plants after 12–38 if
+  at all within 40, and land animals rarely. The speed button goes to 4×.
+- **Animals are the kingdom most often missing.** Two of twelve worlds had none at 40 minutes.
+- **Some worlds wait a long time for light eaters.** In about a third there are none at five minutes,
   because the one cell that had chloroplasts died, and the next has to be born.
 - **Whole organs still arrive in one birth.** See the heredity section; a trait is the last step of a
   history the game does not show.
-- **Sex is uncommon and arrives late.** Trait mixing needs a sexual species with several lines in it, and
-  in most worlds there are none for the first 20 minutes. New combinations are rare (0–3 per world in 40
-  minutes) and no species has yet been seen to split by becoming too different to breed.
-- **The species count pins at 24** late in a run.
+- **The species count sits near 24** late in a run.
 - **The close-up is brief.** The camera frames everything alive, so it pulls back within seconds of the
   first division as the two cells swim apart.
 - **A ridge had no measurable effect on speciation in the previous version**, and that has not been
   retested.
 - **Performance is untested on real phones.** It has only been run in headless Chromium with software GL.
-  Each variant line is its own draw call (99 at 41 minutes in the test above), which is more than before.
+  Each variant line is its own draw call (88 at 41 minutes in the test above), which is more than before.
