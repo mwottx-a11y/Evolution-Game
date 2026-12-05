@@ -24,7 +24,8 @@ while (sim.time < secs && !sim.over) {
     if (ev.t === 'kingdom') console.log(`   kingdom ${ev.k}${ev.first ? ' (first)' : ''}: ${sim.species[ev.sp].epithet}`);
     if (ev.t === 'gameover') console.log('== ALL LIFE EXTINCT at', sim.time.toFixed(0));
     if (ev.t === 'extinct') console.log(`   extinct: ${sim.species[ev.sp].epithet}`);
-    if (ev.t === 'speciation') console.log(`   speciation: ${sim.species[ev.parent].epithet} -> ${sim.species[ev.child].epithet}${ev.fromSub ? ' (from subspecies)' : ' (' + ev.trait + ')'}`);
+    if (ev.t === 'scope') console.log(`== VIEW ${ev.name} at ${sim.time.toFixed(0)}s`);
+    if (ev.t === 'speciation') console.log(`   speciation: ${sim.species[ev.parent].epithet} -> ${sim.species[ev.child].epithet}${ev.fromSub ? ' (from subspecies)' : ' (' + ev.trait + ')'}${ev.found >= 0 ? ' FOUNDS ' + GUILDS[ev.found] : ''}`);
     if (ev.t === 'win') console.log('== SAPIENCE at', sim.time.toFixed(0));
   }
   sim.out.length = 0;
@@ -32,7 +33,7 @@ while (sim.time < secs && !sim.over) {
     nextLog += 30;
     const w = sim.world;
     const sp = sim.aliveSpecies().map(s => `${s.kingdom}${s.plan}${GUILDS[s.guild][0]}:${s.pop}`).join(' ');
-    console.log(`${String(sim.time.toFixed(0)).padStart(4)}s e${sim.eraIdx} prod ${String(sim.nClass[0]).padStart(3)} dec ${String(sim.nClass[1]).padStart(3)} mot ${String(sim.nClass[2]).padStart(3)} land ${sim.nClass[3]}/${sim.nClass[4]}/${sim.nClass[5]} food ${String(sim.fcount).padStart(3)} o2 ${w.o2.toFixed(2)} nutr ${avg(w.nutr).toFixed(2)} detr ${avg(w.detr).toFixed(1)} P ${sim.photoRate.toFixed(0)} | ${sp}`);
+    console.log(`${String(sim.time.toFixed(0)).padStart(4)}s R${sim.scope.open ? 'all' : sim.scope.r.toFixed(0)} soup ${sim.soup.toFixed(2)} e${sim.eraIdx} prod ${String(sim.nClass[0]).padStart(3)} dec ${String(sim.nClass[1]).padStart(3)} mot ${String(sim.nClass[2]).padStart(3)} land ${sim.nClass[3]}/${sim.nClass[4]}/${sim.nClass[5]} food ${String(sim.fcount).padStart(3)} o2 ${w.o2.toFixed(2)} nutr ${avg(w.nutr).toFixed(2)} detr ${avg(w.detr).toFixed(1)} P ${sim.photoRate.toFixed(0)} | ${sp}`);
   }
 }
 const ms = Date.now() - t0;

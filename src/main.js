@@ -16,7 +16,7 @@ const store = {
 };
 
 const canvas = document.getElementById('stage');
-const BRUSH = 5, EDGE = HALF - 2;
+const EDGE = HALF - 2;
 const BRUSH_COL = { raise: [1.0, 0.75, 0.3], carve: [0.3, 0.75, 1.0], vent: [1.0, 0.45, 0.15], move: [0.5, 1.0, 0.85], strike: [1.0, 0.3, 0.2] };
 
 const game = {
@@ -45,13 +45,11 @@ const game = {
   startDemo() {
     this.demo = true; this.playing = false;
     this.sim = new Sim({ seed: (Math.random() * 1e9) | 0 });
-    for (let i = 0; i < 240; i++) this.sim.step(1 / 20);
+    for (let i = 0; i < 1800; i++) this.sim.step(1 / 20);   // a minute and a half in: a dish with a few kinds of cell in it
     this.sim.out.length = 0;
     this.view.setSim(this.sim);
     this.view.brush = null;
-    this.view.dist = 46;
-    const top = this.sim.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
-    if (top) { this.view.target.x = top.cx || 0; this.view.target.z = top.cy || 0; }
+    this.view.frameScope();
   },
 
   begin(seedText) {
@@ -59,13 +57,14 @@ const game = {
     this.seedText = seedText;
     this.sim = new Sim({ seed: hashStr(seedText) });
     this.enter();
-    this.ui.toast({ kind: 'good', title: 'Life begins', text: `${this.sim.aliveSpecies().length} kinds of cell adrift in a young sea. The land is bare rock.` }, 7000);
+    this.ui.toast({ kind: 'good', title: 'One cell', text: 'Alone in a drop of young sea, eating what drifts past. Everything that will ever live here descends from it.' }, 8000);
     if (!store.get(HINT_KEY)) {
       this.hints = [
-        [6, { kind: 'info', title: 'Nothing here is yours', text: 'Every birth copies a parent with small errors. The errors that help are the ones still here later.' }],
-        [18, { kind: 'info', title: 'Shape', text: 'Raise a ridge or carve a channel with one finger. Divide a population and each half goes its own way.' }],
-        [32, { kind: 'info', title: 'World', text: 'Turn the climate or call down a disaster, then watch who copes.' }],
-        [48, { kind: 'info', title: 'Lens, Find, Life', text: 'Lens maps heat, poison and nutrients. Find steps through the species. Life says what is killing each one.' }],
+        [20, { kind: 'info', title: 'Nothing here is yours', text: 'You do not breed or steer them. The copies whose errors help are the ones still here later.' }],
+        [56, { kind: 'info', title: 'The dish grows', text: 'The lit circle is all the world life has yet. It widens as life fills it. Pinch in to look closer; pinch all the way out and the view keeps pace.' }],
+        [100, { kind: 'info', title: 'Shape', text: 'Raise a ridge or carve a channel with one finger. Divide a population and each half goes its own way.' }],
+        [135, { kind: 'info', title: 'World', text: 'Turn the climate or call down a disaster, then watch who copes. In a drop this small, go gently.' }],
+        [170, { kind: 'info', title: 'Lens, Find, Life', text: 'Lens maps heat, poison and nutrients. Find steps through the species. Life says what is killing each one.' }],
       ];
       store.set(HINT_KEY, '1');
     }
@@ -92,9 +91,16 @@ const game = {
     this.ui.setSpeedLabel(1); this.ui.setLens(0);
     this.ui.showGame();
     this.ui.setMode();
-    const top = this.sim.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
-    if (top) this.lookAt(top, true);
+    this.view.frameScope();
+    if (this.sim.scope.open) {
+      const top = this.sim.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
+      if (top) this.lookAt(top, true);
+    }
   },
+
+  // The brush, the hand and the disasters all come in the size of the dish.
+  brushSize() { const sc = this.sim.scope; return sc.open ? 5 : Math.max(2.6, Math.min(5, sc.r * 0.3)); },
+  handSize() { const sc = this.sim.scope; return sc.open ? 7 : Math.max(3, Math.min(7, sc.r * 0.45)); },
 
   quit() { store.del(SAVE_KEY); this.startDemo(); this.ui.showStart(false); },
 
@@ -182,7 +188,14 @@ const game = {
           const child = sim.species[ev.child];
           this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
           let html, title = 'A new species', prio = 1;
-          if (ev.fromSub) { title = 'Isolation made a species'; prio = 2; html = `The subspecies <em>${ev.fromSub}</em> of ${name(ev.parent)} lived apart too long to mix back. It is ${name(ev.child)} now.`; }
+          const FOUND = {
+            0: ['The first light eaters', 'have taken in green lodgers and live on sunlight. What they shed will feed the rest, and the oxygen they give off will change the air.'],
+            1: ['The first rock eaters', 'have learned to burn the minerals pouring from a vent.'],
+            2: ['The first rot eaters', 'digest the dead from the outside in, and give back the nutrients that light eaters are built from.'],
+            4: ['The first hunters', 'have started wrapping themselves around their neighbours and digesting them.'],
+          }[ev.found];
+          if (FOUND) { title = FOUND[0]; prio = 2; html = `A few of ${name(ev.parent)} ${FOUND[1]} They are ${name(ev.child)} now. The rest carry on as they were.`; }
+          else if (ev.fromSub) { title = 'Isolation made a species'; prio = 2; html = `The subspecies <em>${ev.fromSub}</em> of ${name(ev.parent)} lived apart too long to mix back. It is ${name(ev.child)} now.`; }
           else if (ev.niche) html = `Part of ${name(ev.parent)} took up another way of living and no longer breeds with the rest: ${name(ev.child)}, ${describe(child)}.`;
           else if (ev.leap) { prio = 2; html = `${name(ev.child)} has budded from ${name(ev.parent)} with a new kind of body: ${ev.trait.toLowerCase()}.`; }
           else html = `${name(ev.child)} has budded from ${name(ev.parent)}, carrying ${ev.trait.toLowerCase()}.`;
@@ -227,6 +240,11 @@ const game = {
           else if (sp.peak >= 20) { ui.toast({ kind: 'warn', title: 'Extinct', html: `${name(ev.sp)}, ${describe(sp)}, is gone. It peaked at ${sp.peak}.` }, 5500, 1); this.sound.play('extinct'); }
           break;
         }
+        case 'first': ui.toast({ kind: 'info', title: 'It divides', text: 'Two cells, almost alike. No copy is ever quite exact, and those small errors are all that evolution has to work with.' }, 8000); this.sound.play('good'); break;
+        case 'scope':
+          ui.toast({ kind: 'good', title: ev.open ? 'The whole planet' : `The view widens: ${ev.name.toLowerCase()}`, text: ev.open ? 'Life has outgrown its dish. Every sea and shore is open to it now.' : 'Life has filled what it had. There is more room, and more kinds of place to live in.' }, 7000);
+          this.sound.play('good'); ui.refresh();
+          break;
         case 'era': this.onEra(ev); break;
         case 'gameover': this.onEnd(); break;
         case 'win': this.sound.play('era'); this.setModal(true); ui.sapience(sim, sim.species[ev.sp], () => { this.setModal(false); this.save(); }); break;
@@ -239,7 +257,7 @@ const game = {
     this.sound.play('era');
     this.setModal(true);
     const by = ev.by >= 0 ? this.sim.species[ev.by] : null;
-    if (by && by.pop > 0) this.lookAt(by, false);
+    if (by && by.pop > 0 && !this.view.auto) this.lookAt(by, false);
     this.ui.eraInterlude(this.sim, by, () => { this.setModal(false); this.ui.refresh(); this.save(); });
   },
 
@@ -258,7 +276,7 @@ const game = {
     this.last = now;
     const sim = this.sim;
     const running = this.demo || (this.playing && this.modal === 0 && this.speed > 0);
-    if (running && !sim.over) {
+    if (running && !sim.over && real > 0) {
       const budget = real * (this.demo ? 1 : this.speed);
       const steps = Math.min(8, Math.max(1, Math.ceil(budget / (1 / 30))));
       const dt = Math.min(1 / 20, budget / steps);
@@ -269,7 +287,7 @@ const game = {
     if (this.demo) {
       // slow drift across the tank
       const t = now / 1000;
-      this.view.target.x += Math.cos(t * 0.05) * real * 1.2; this.view.target.z += Math.sin(t * 0.07) * real * 1.2;
+      if (sim.scope.open) { this.view.target.x += Math.cos(t * 0.05) * real * 1.2; this.view.target.z += Math.sin(t * 0.07) * real * 1.2; }
       this.sim.out.length = 0;
     } else if (this.playing) {
       if (running) {
@@ -289,6 +307,8 @@ const game = {
     const r = canvas.getBoundingClientRect();
     const p = this.view.screenToWorld(clientX - r.left, clientY - r.top);
     if (!p || Math.abs(p.x) > EDGE || Math.abs(p.y) > EDGE) return null;
+    const sc = this.sim.scope;
+    if (!sc.open && Math.hypot(p.x - sc.x, p.y - sc.y) > sc.r) return null;   // nothing beyond the edge of the dish can be touched yet
     return p;
   },
 
@@ -296,11 +316,12 @@ const game = {
   paint(clientX, clientY) {
     const p = this.worldPoint(clientX, clientY);
     if (!p) return;
-    this.view.brush = { x: p.x, y: p.y, r: BRUSH, col: BRUSH_COL[this.tool] };
+    const size = this.brushSize();
+    this.view.brush = { x: p.x, y: p.y, r: size, col: BRUSH_COL[this.tool] };
     const now = performance.now();
     if (now - this.paintAt < 45) return;
     this.paintAt = now;
-    this.sim.shape(p.x, p.y, BRUSH, this.tool === 'raise' ? 0.07 : -0.07);
+    this.sim.shape(p.x, p.y, size, this.tool === 'raise' ? 0.07 : -0.07);
     if (this.paintN++ % 3 === 0) this.view.fx({ k: 'earth', x: p.x, y: p.y });
     if (this.paintN % 8 === 1) this.sound.play('tap');
   },
@@ -325,7 +346,7 @@ const game = {
         // a mouse hovering with a tool in hand shows where it would land
         if (e.pointerType === 'mouse' && !this.demo && (this.tool || this.strike)) {
           const wp = this.worldPoint(e.clientX, e.clientY);
-          view.brush = wp ? { x: wp.x, y: wp.y, r: this.strike ? (EVENT_BY_ID[this.strike].radius || 6) : this.tool === 'move' ? 7 : BRUSH, col: BRUSH_COL[this.strike ? 'strike' : this.tool] } : null;
+          view.brush = wp ? { x: wp.x, y: wp.y, r: this.strike ? (EVENT_BY_ID[this.strike].radius || 6) * this.sim.eventScale() : this.tool === 'move' ? this.handSize() : this.brushSize(), col: BRUSH_COL[this.strike ? 'strike' : this.tool] } : null;
         }
         return;
       }
@@ -338,9 +359,11 @@ const game = {
       } else if (pts.size === 2) {
         const [a, b] = [...pts.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch > 0) view.dist *= pinch / d;
+        if (pinch > 0) view.zoom(pinch / d);
         pinch = d;
+        const all = view.auto === 'all';   // pulled right out: keep following the dish even though the fingers also drift
         view.pan(dx * 0.5, dy * 0.5);
+        if (all) view.auto = 'all';
       }
     });
     const up = e => {
@@ -354,7 +377,7 @@ const game = {
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('pointerleave', () => { if (!pts.size) view.brush = null; });
-    canvas.addEventListener('wheel', e => { if (this.demo) return; e.preventDefault(); view.dist *= Math.exp(e.deltaY * 0.0012); }, { passive: false });
+    canvas.addEventListener('wheel', e => { if (this.demo) return; e.preventDefault(); view.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
     window.addEventListener('keydown', e => {
       if (this.demo || !this.playing || this.modal) return;
       if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
@@ -396,7 +419,7 @@ const game = {
         ui.toast({ kind: 'info', title: `Set down ${n}`, text: n ? 'Whether they can live here is up to them.' : 'Their species died out while you held them.' }, 3000);
         this.sound.play('good');
       } else {
-        const n = sim.scoop(p.x, p.y);
+        const n = sim.scoop(p.x, p.y, this.handSize());
         if (n) { view.fx({ k: 'lift', x: p.x, y: p.y }); this.sound.play('pick'); }
         else ui.toast({ kind: 'info', title: 'Nothing there', text: 'Tap where organisms are crowded.' }, 2200);
       }

@@ -169,7 +169,7 @@ export const TRAIT_BY_ID = {};
 for (const t of TRAITS) TRAIT_BY_ID[t.id] = t;
 for (const k in KEYSTONES) for (const t of KEYSTONES[k]) TRAIT_BY_ID[t.id] = t;
 
-export const KEYSTONE_NEED = 3; // traits of a lineage's current tier before its keystone can arise
+export const KEYSTONE_NEED = 2; // traits of a lineage's current tier before its keystone can arise
 
 // The next rung for a lineage. A microbe's kingdom is settled by how it makes its living (guild:
 // 0 light, 1 minerals, 2 decay, 3 grazing, 4 hunting); mineral eaters stay microbes.

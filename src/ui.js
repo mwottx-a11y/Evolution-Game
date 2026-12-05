@@ -23,6 +23,7 @@ const PLAN_NAME = {
 const GUILD_NAME = ['light eater', 'rock eater', 'rot eater', 'grazer', 'hunter'];
 // What a species is, in a few words.
 export function describe(sp) {
+  if (sp.stem) return 'the first lineage, single cell';
   if (sp.kingdom === 'M') return GUILD_NAME[sp.guild] + ', single cell';
   if (sp.kingdom === 'A') return PLAN_NAME.A[sp.plan] + ', ' + (sp.guild === 4 ? 'hunter' : sp.guild === 3 ? 'grazer' : GUILD_NAME[sp.guild]);
   return PLAN_NAME[sp.kingdom][sp.plan];
@@ -173,6 +174,7 @@ export class UI {
     const s = w.season;
     $('season').style.background = s > 0.3 ? 'var(--amber)' : s < -0.3 ? '#bfe3ff' : 'var(--dim)';
     $('season').title = s > 0.3 ? 'Warm season' : s < -0.3 ? 'Cold season' : 'Mild season';
+    $('scale').textContent = sim.stageName();
 
     const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
     const bar = $('censusBar');
@@ -300,6 +302,7 @@ export class UI {
     else if (g.tool === 'move' && sim && sim.hand.length) h = `Holding ${sim.hand.length}. Tap where to set them down.`;
     else if (g.tool) h = TOOLS[g.tool].hint;
     else if (g.shapeOpen) h = 'Pick a tool. Two fingers still pan and zoom.';
+    if (h && sim && !sim.scope.open && (g.tool || g.strike)) h += ' Only inside the lit circle, for now.';
     $('toolHint').textContent = h;
   }
 
@@ -359,7 +362,8 @@ export class UI {
     el.className = 'sp' + (isDead ? ' dead' : '');
     el.dataset.id = sp.id;
     const parent = sp.parent >= 0 ? sim.species[sp.parent] : null;
-    const sub = isDead ? `Extinct ${KINGDOM_ONE[sp.kingdom]}. Lasted ${((sp.extinctAt - sp.born) / 60).toFixed(1)} min, peaked at ${sp.peak}` : `${describe(sp)}${parent ? ' · from ' + parent.genus[0] + '. ' + parent.epithet : ''}`;
+    const sub = isDead ? `Extinct ${KINGDOM_ONE[sp.kingdom]}${sp.stem ? ', the first lineage' : ''}. Lasted ${((sp.extinctAt - sp.born) / 60).toFixed(1)} min, peaked at ${sp.peak}`
+      : sp.stem ? 'the first lineage, still as it began · soup eater' : `${describe(sp)}${parent ? ' · from ' + parent.genus[0] + '. ' + parent.epithet : ''}`;
     el.innerHTML = `<button class="sp-head" type="button"><i class="sp-dot" style="background:${speciesCss(sp)}"></i>
       <span class="sp-name"><em>${isDead ? '† ' : ''}${esc(sp.genus)} ${esc(sp.epithet)}</em><small>${esc(sub)}</small></span>
       <span class="sp-pop">${isDead ? '' : '<canvas width="128" height="48"></canvas><span class="sp-n">' + sp.pop + '</span>'}</span></button>`;
@@ -435,7 +439,8 @@ export class UI {
 
   eraInterlude(sim, by, onDone) {
     const era = sim.world.era;
-    const lede = ['', 'Cells that stayed together have become bodies. From here the light eaters, the rot eaters and the eaters of others go their separate ways.',
+    const wider = sim.scope.open ? '' : ' The view widens to match.';
+    const lede = ['', 'Cells that stayed together have become bodies. From here the light eaters, the rot eaters and the eaters of others go their separate ways.' + wider,
       'Tissues and organs: fronds, threads, a gut and a nerve cord. The seas fill with things that grow, things that rot and things that chase.',
       'Something has left the water. Bare rock will not stay bare for long.',
       'Seeds, mushrooms and warm blood. The world is as crowded as it has ever been.'][sim.eraIdx];

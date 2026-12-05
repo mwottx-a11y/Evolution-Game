@@ -1,10 +1,10 @@
 // The living part. Agents carry genomes, eat, fight, breed with mutation and
 // die. Nothing here touches the DOM or three.js, so it also runs under node.
 
-import { Rng, clamp } from './rng.js';
+import { Rng, clamp, smooth } from './rng.js';
 import { NG, GI } from './genes.js';
 import { TRAIT_BY_ID, KEYSTONES, KEYSTONE_NEED, aggregateMods, eligibleTraits, tierTraitCount, keystoneFor, kingdomForGuild } from './traits.js';
-import { World, WORLD, HALF, ERAS, NCELL } from './world.js';
+import { World, WORLD, HALF, ERAS, NCELL, G, CELL } from './world.js';
 import { makeGenus, makeEpithet } from './names.js';
 import { EVENT_BY_ID, scheduleEvent } from './events.js';
 
@@ -17,10 +17,11 @@ const HG = 24, HC = WORLD / HG;
 // empty world until something can live there; a full sea does not stop it filling.
 const CAP_SOFT = [250, 90, 250, 150, 50, 110], CAP_HARD = [330, 130, 340, 200, 70, 150];
 const MAX_SPECIES = 16;
+const RARE_ROOM = 24, RARE_ROOM_CELL = 50;   // below this many, a species breeds as if the world were not full; single cells fit in the gaps
 // How well each kingdom's bodies live on light or on the dead, by body plan. Plants and fungi grow into
 // it; an animal body gives it up. Mineral eating stays a microbe's trade.
-const PHOTO_K = { M: [1, 1, 1, 1, 1], P: [1, 1, 1.15, 1.3, 1.5], F: [0.3, 0.3, 0.1, 0.1, 0.1], A: [1, 0.5, 0.12, 0.05, 0.05] };
-const DECOMP_K = { M: [1, 1, 1, 1, 1], P: [0.3, 0.2, 0.1, 0.1, 0.1], F: [1, 1, 1.15, 1.3, 1.5], A: [1, 0.5, 0.15, 0.1, 0.1] };
+const PHOTO_K = { M: [1, 1, 1, 1, 1], P: [1, 1.08, 1.15, 1.3, 1.5], F: [0.3, 0.3, 0.1, 0.1, 0.1], A: [1, 0.5, 0.12, 0.05, 0.05] };
+const DECOMP_K = { M: [1, 1, 1, 1, 1], P: [0.3, 0.2, 0.1, 0.1, 0.1], F: [1, 1.08, 1.15, 1.3, 1.5], A: [1, 0.5, 0.15, 0.1, 0.1] };
 const CHEMO_PLAN = [1, 0.8, 0.3, 0.15, 0.15];
 // The loop everything hangs on. Producers turn light and nutrients into growth and shed what they
 // cannot use as food. Whatever dies becomes dead matter. Decomposers eat that and free the nutrients.
@@ -28,7 +29,16 @@ const PHOTO_GAIN = 15, CHEMO_GAIN = 13, NUTR_HALF = 0.15, NUTR_PER_E = 0.003;
 const DECOMP_GAIN = 4.5, DETR_HALF = 2, DECOMP_EFF = 2.4, MINERALISE = 0.012;
 const SHED_SIZE = 9, SHED_TAX = 0.25;   // a quarter of everything a producer makes is growth that others can eat
 // Organic matter nobody alive made: plenty in the young ocean, then it thins and life has to grow its own.
-const SOUP_START = 1, SOUP_END = 0.1, SOUP_TIME = 170;
+const SOUP_END = 0.3, SOUP_FADE = 150, SOUP_LAG = 60;   // the soup thins as producers take over (SOUP_FADE of them, at full scale, ends it)
+// The dish. Life begins as one cell and is confined to a circle around it. The circle widens with time,
+// faster when it is crowded, and jumps outward with each new age, until it is the whole planet.
+// Each age has a size the dish reaches for and a size it settles at; past that it only creeps.
+const SCOPE_START = 6, SCOPE_RATE = 0.045, SCOPE_PRESS = 0.07, SCOPE_SPEED = 0.4, SCOPE_CREEP = 0.02;
+const SCOPE_FLOOR = [SCOPE_START, 18, 32, 52, 999], SCOPE_CEIL = [22, 38, 58, 999, 999];
+export const STAGES = [{ r: 0, name: 'A drop of water' }, { r: 11, name: 'A tide pool' }, { r: 24, name: 'A lagoon' }, { r: 44, name: 'A sea' }];
+export const STAGE_OPEN = 'The planet';
+const STEM_KEEP = 6;              // the first lineage's last few cells go dormant instead of dying
+const EVENTS_FROM = 20;           // the planet keeps its moods to itself until the dish is this wide
 const O2_HALF = 150, O2_TIME = 500;   // photosynthesis (energy per second) at which oxygen sits halfway; how slowly the air follows
 const KEY_WAIT = [110, 130, 150, 160];   // seconds a lineage spends at a body plan before the next can arise
 export const GUILDS = ['phototroph', 'chemotroph', 'decomposer', 'grazer', 'hunter'];
@@ -60,7 +70,9 @@ const gSIZE = GI.size, gSPEED = GI.speed, gSENSE = GI.sense, gMETAB = GI.metab, 
   gAER = GI.aerobic, gHAB = GI.habitat, gFEC = GI.fecund, gLONG = GI.longevity, gSOC = GI.social, gCAMO = GI.camo,
   gIMM = GI.immune, gPHOTO = GI.photo, gCHEMO = GI.chemo, gBRAIN = GI.brain, gDECOMP = GI.decomp, gHUE = GI.hue;
 
-// The five ways of making a living that the first cells start with.
+// The five ways of making a living. Each is founded by descendants of the first cell when it stands empty.
+// The cell everything descends from: a swimmer that eats what the soup provides.
+const FIRST_CELL = { diet: 0.08, speed: 0.5, fecund: 0.62, sense: 0.5, size: 0.3, aggro: 0.12, longevity: 0.4, uvRes: 0.6, toxRes: 0.45 };
 export const ARCHETYPES = [
   { id: 'sun', n: 26, spread: 11, title: 'Sun eater', genes: { photo: 0.85, fecund: 0.65, speed: 0.2, uvRes: 0.7, habitat: 0.4, diet: 0.1, aggro: 0.1, size: 0.3, sense: 0.25, armor: 0.4 }, traits: ['chloroplast'] },
   { id: 'vent', n: 16, spread: 9, title: 'Vent dweller', genes: { chemo: 0.85, fecund: 0.65, thermo: 0.75, toxRes: 0.75, habitat: 0.1, speed: 0.22, diet: 0.15, aggro: 0.15, sense: 0.25, armor: 0.5 }, traits: ['chemoenzyme'] },
@@ -76,6 +88,9 @@ const BASE_GENES = {
 };
 // Plants run green, fungi run to earth and wine; animals wear anything.
 const HUE_BAND = { P: [0.2, 0.44], F: [0.9, 1.13] };
+// The first cell is a cool blue. Each way of life its descendants found has a colour you can learn:
+// light eaters green, rock eaters amber, rot eaters wine, hunters red.
+const STEM_HUE = [0.56, 0.66], FOUND_HUE = [[0.26, 0.4], [0.09, 0.15], [0.78, 0.9], null, [0.97, 1.03]];
 
 export class Sim {
   constructor(opts = {}) {
@@ -100,6 +115,7 @@ export class Sim {
     this._photo = 0; this.photoRate = 0;
     this._secAcc = 0; this._histAcc = 0; this._foodAcc = 0;
     this.nextEvent = 70; this.nextSpeciation = 90;
+    this.scope = { x: 0, y: 0, hx: 0, hy: 0, r: 999, max: 999, open: true }; this.soup = 1; this.stage = STAGES.length;
     this.uid = 1;
     this.alleleSeq = 1; this.alleles = {};
     this._tagAcc = 0; this._subAcc = 0;
@@ -123,7 +139,7 @@ export class Sim {
     this.ahurt = new Float32Array(A);
     this.adis = new Float32Array(A); this.aimm = new Float32Array(A); this.ashed = new Float32Array(A);
     this.apois = new Float32Array(A);
-    this.acrowd = new Float32Array(A); this.akin = new Float32Array(A); this.anear = new Float32Array(A); this.akin5 = new Float32Array(A);
+    this.aprey = new Uint8Array(A); this.acrowd = new Float32Array(A); this.akin = new Float32Array(A); this.anear = new Float32Array(A); this.akin5 = new Float32Array(A);
     this.astress = new Float32Array(A); this.akind = new Uint8Array(A);
     this.amate = new Int16Array(A).fill(-1);
     this.aid = new Uint32Array(A);
@@ -167,7 +183,7 @@ export class Sim {
       variant: this.rng.int(100000), form: 0,
       subs: [newSub('', this.time)], arisen: 0, fixedN: 0, fixed: [], spread: [], segregating: 0, gen: 1,
     };
-    sp.mods = aggregateMods(sp.traits);
+    sp.mods = modsFor(sp);
     sp.rooted = (kingdom === 'P' || kingdom === 'F') && plan >= 2;
     const from = parent >= 0 ? this.species[parent] : null;
     sp.form = from && from.plan === plan && this.rng.chance(0.3) ? from.form : this.pickForm(plan, kingdom);
@@ -208,7 +224,7 @@ export class Sim {
     const def = EVENT_BY_ID[id];
     if (!def || this.over || this.time < this.strikeAt) return false;
     this.strikeAt = this.time + STRIKE_GAP;
-    this.pending.push({ id, at: this.time + (def.local ? 5 : 2), x, y, r: def.radius || 0, aimed: true });
+    this.pending.push({ id, at: this.time + (def.local ? 5 : 2), x, y, r: (def.radius || 0) * this.eventScale(), aimed: true });
     this.emit({ t: 'toast', kind: def.good ? 'good' : 'warn', title: def.name, text: def.warn, x: def.local ? x : undefined, y: def.local ? y : undefined });
     return true;
   }
@@ -260,7 +276,7 @@ export class Sim {
     return alive.length < MAX_SPECIES && alive.filter(o => o.guild === sp.guild && o.kingdom === sp.kingdom).length < 4;
   }
 
-  dnaCost(sp) { return Math.min(80, 34 + sp.cards * 6); }
+  dnaCost(sp) { return Math.min(64, 34 + sp.cards * 6); }
 
   // Events start gentle and grow harsher the longer a run lasts.
   intensity() { return clamp(0.5 + this.time / 700, 0.5, 1.25); }
@@ -284,7 +300,7 @@ export class Sim {
       this.stats.leaps++;
     }
     const wasLand = sp.mods && sp.mods.landOK;
-    sp.mods = aggregateMods(sp.traits);
+    sp.mods = modsFor(sp);
     sp.geomVersion++;
     // the trait that makes land liveable is itself a step up the beach
     if (sp.mods.landOK && !wasLand) for (let i = 0; i < this.n; i++) if (this.asp[i] === sp.id) this.genes[i * NG + gHAB] = Math.min(1, this.genes[i * NG + gHAB] + 0.2);
@@ -313,7 +329,8 @@ export class Sim {
     if (src) for (let k = 0; k < NG; k++) this.genes[o + k] = src[srcOff + k];
     this.atag.fill(0, o, o + NG); this.asub[i] = 0;
     this.asp[i] = spIdx;
-    this.ax[i] = clamp(x, -HALF + 0.5, HALF - 0.5); this.ay[i] = clamp(y, -HALF + 0.5, HALF - 0.5);
+    this.inScope(x, y, 0.5);
+    this.ax[i] = clamp(this._px, -HALF + 0.5, HALF - 0.5); this.ay[i] = clamp(this._py, -HALF + 0.5, HALF - 0.5);
     this.avx[i] = 0; this.avy[i] = 0;
     this.ah[i] = this.rng.range(0, 6.283);
     this.aage[i] = 0; this.agen[i] = gen;
@@ -369,6 +386,9 @@ export class Sim {
 
   die(i, cause, drop = true) {
     const sp = this.species[this.asp[i]];
+    // the first lineage does not quite die out. Its last few cells sit out hunger, age and bad weather as spores,
+    // and drift until they land somewhere they can live. Only being eaten or blown apart finishes them
+    if (sp.stem && sp.pop <= STEM_KEEP && cause !== D_EATEN && cause !== D_IMPACT) { this.dormant(i, sp); return; }
     sp.pop--; sp.deaths[cause]++;
     this.alive--;
     // a body that moved leaves a carcass for scavengers; one that sat and absorbed rots where it stood
@@ -381,12 +401,28 @@ export class Sim {
     this.free.push(i);
   }
 
+  dormant(i, sp) {
+    const w = this.world, m = sp.mods;
+    let bx = this.ax[i], by = this.ay[i], best = this.stressAt(i, w.cellAt(bx, by), m);
+    for (let t = 0; t < 5 && best > 0.05; t++) {
+      this.scopePoint(2);
+      const c = w.cellAt(this._px, this._py);
+      if (w.land[c]) continue;
+      const st = this.stressAt(i, c, m);
+      if (st < best) { best = st; bx = this._px; by = this._py; }
+    }
+    this.ax[i] = bx; this.ay[i] = by; this.avx[i] = 0; this.avy[i] = 0; this.atx[i] = bx; this.aty[i] = by;
+    this.ae[i] = this.dmaxE[i] * 0.45; this.aage[i] = 0; this.adis[i] = 0; this.arep[i] = 6;
+    this.astate[i] = ST.IDLE;
+  }
+
   addFood(x, y, type, val, ttl) {
     let f;
     if (this.ffree.length) f = this.ffree.pop();
     else if (this.fn < MAXF) f = this.fn++;
     else return -1;
-    this.fx[f] = x; this.fy[f] = y; this.ftype[f] = type; this.fval[f] = val; this.fttl[f] = ttl; this.falive[f] = 1;
+    this.inScope(x, y, 0.3);
+    this.fx[f] = this._px; this.fy[f] = this._py; this.ftype[f] = type; this.fval[f] = val; this.fttl[f] = ttl; this.falive[f] = 1;
     this.fcount++; this.foodVersion++;
     return f;
   }
@@ -440,7 +476,8 @@ export class Sim {
     this.genes.set(genome, o);
     let best = null, bestScore = -1e9;
     for (let t = 0; t < 90; t++) {
-      const x = this.rng.range(-HALF + 8, HALF - 8), y = this.rng.range(-HALF + 8, HALF - 8);
+      this.scopePoint(8);
+      const x = this._px, y = this._py;
       const c = w.cellAt(x, y);
       if (w.land[c] && !mods.landOK && !mods.flight) continue;
       // climate genes get snapped to the home afterwards, so only judge what cannot be snapped
@@ -481,41 +518,128 @@ export class Sim {
     }
   }
 
-  // Five kinds of microbe, each with its own way of making a living. Everything later descends from these.
-  populate() {
-    const homes = [];
-    const hue0 = this.rng.next();
-    ARCHETYPES.forEach((arch, idx) => {
-      const sp = this.createSpecies({
-        genus: makeGenus(this.rng), epithet: makeEpithet(this.rng), hue: (hue0 + idx * 0.19) % 1,
-        traits: arch.traits, plan: 0, guild: idx,
-      });
-      const genome = this.makeGenome(arch.genes, sp);
-      let home = this.findHome(genome, sp.mods, homes);
-      if (arch.id === 'hunter') {
-        // hunters begin where the prey is
-        const g = homes[3], x = clamp(g.x + this.rng.range(-9, 9), -HALF + 8, HALF - 8), y = clamp(g.y + this.rng.range(-9, 9), -HALF + 8, HALF - 8), c = this.world.cellAt(x, y);
-        if (!this.world.land[c]) home = { x, y, c };
+  // ── the dish ───────────────────────────────────────────────────────────
+
+  // Pull a point back inside the dish (result in _px, _py). True if it had to move.
+  inScope(x, y, pad = 0) {
+    const sc = this.scope;
+    this._px = x; this._py = y;
+    if (sc.open) return false;
+    const dx = x - sc.x, dy = y - sc.y, d2 = dx * dx + dy * dy, lim = Math.max(0.5, sc.r - pad);
+    if (d2 <= lim * lim) return false;
+    const k = lim / Math.sqrt(d2);
+    this._px = sc.x + dx * k; this._py = sc.y + dy * k;
+    return true;
+  }
+
+  // A random point inside the dish and at least `edge` from the map's border (result in _px, _py).
+  scopePoint(edge = 1) {
+    const sc = this.scope, rng = this.rng, lim = HALF - edge;
+    if (!sc.open) for (let t = 0; t < 12; t++) {
+      const a = rng.next() * 6.283, r = Math.sqrt(rng.next()) * sc.r;
+      const x = sc.x + Math.cos(a) * r, y = sc.y + Math.sin(a) * r;
+      if (x > -lim && x < lim && y > -lim && y < lim) { this._px = x; this._py = y; return; }
+    }
+    this._px = rng.range(-lim, lim); this._py = rng.range(-lim, lim);
+    if (!sc.open) this.inScope(this._px, this._py, 0.5);
+  }
+
+  // How much of a full planet's living room the dish offers. A drop is small, but crowded for its size.
+  capScale() {
+    const sc = this.scope;
+    return sc.open ? 1 : clamp(0.08 + 1.5 * Math.PI * sc.r * sc.r / (WORLD * WORLD), 0, 1);
+  }
+  // Cells pack closer in a drop than beasts do on a plain: the crowding limits loosen while the dish is small.
+  crowdK() { return this.scope.open ? 1 : 1 + 2.5 * (1 - smooth(8, 30, this.scope.r)); }
+  // Disasters come in the size of the world they land on.
+  eventScale() { return this.scope.open ? 1 : clamp(this.scope.r / 40, 0.25, 1); }
+  stageName() { return this.scope.open ? STAGE_OPEN : STAGES[Math.min(this.stage, STAGES.length - 1)].name; }
+
+  growScope(dt) {
+    const sc = this.scope;
+    if (sc.open) return;
+    const k = this.capScale(), n = this.nClass;
+    const crowded = n[0] >= 0.8 * CAP_SOFT[0] * k || n[2] >= 0.8 * CAP_SOFT[2] * k;
+    let dr = (sc.r < SCOPE_CEIL[this.eraIdx] ? SCOPE_RATE + (crowded ? SCOPE_PRESS : 0) : SCOPE_CREEP) * dt;
+    const floor = Math.min(sc.max, SCOPE_FLOOR[this.eraIdx]);
+    if (sc.r < floor) dr = Math.max(dr, Math.min(floor - sc.r, SCOPE_SPEED * dt));   // a new age pushes the walls out
+    sc.r += dr;
+    if (sc.r >= sc.max) { sc.r = sc.max; sc.open = true; }
+    // the dish never hangs over the edge of the map: as it widens, its centre drifts from the cradle toward the middle
+    const lim = Math.max(0, HALF - 1.5 - sc.r);
+    sc.x = clamp(sc.hx, -lim, lim); sc.y = clamp(sc.hy, -lim, lim);
+    let st = 0;
+    while (st + 1 < STAGES.length && sc.r >= STAGES[st + 1].r) st++;
+    if (sc.open) st = STAGES.length;
+    if (st > this.stage) { this.stage = st; this.emit({ t: 'scope', idx: st, name: this.stageName(), open: sc.open }); }
+  }
+
+  // Where life starts: shallow, lit, temperate water, with a shore and a vent not far off for later.
+  pickCradle() {
+    const w = this.world, rng = this.rng;
+    // the open sea, not a landlocked pond: life has to have somewhere to go
+    const basins = w.basins(), size = new Map();
+    for (let c = 0; c < NCELL; c++) if (!w.land[c]) size.set(basins[c], (size.get(basins[c]) || 0) + 1);
+    let ocean = -1, big = 0;
+    for (const [id, n] of size) if (n > big) { big = n; ocean = id; }
+    let best = { x: 0, y: 0, c: w.cellAt(0, 0) }, bestS = -1e9;
+    for (let cy = 0; cy < G; cy++) for (let cx = 0; cx < G; cx++) {
+      const c = cy * G + cx;
+      if (w.land[c] || basins[c] !== ocean) continue;
+      const x = (cx + 0.5) * CELL - HALF, y = (cy + 0.5) * CELL - HALF;
+      const off = Math.max(Math.abs(x), Math.abs(y));
+      if (off > 46) continue;
+      let dl = 40, wet = 0, all = 0;
+      for (let dy = -12; dy <= 12; dy++) for (let dx = -12; dx <= 12; dx++) {
+        const qx = cx + dx, qy = cy + dy, d = Math.hypot(dx, dy) * CELL;
+        if (qx < 0 || qy < 0 || qx >= G || qy >= G) continue;
+        const land = w.land[qy * G + qx];
+        if (d < 14) { all++; if (!land) wet++; }
+        if (land && d < dl) dl = d;
       }
-      homes.push(home);
-      this.seedSpecies(sp, genome, arch.n, home, arch.spread);
-    });
-    for (let k = 0; k < 800; k++) this.spawnPlant();   // the soup
+      let dv = 60;
+      for (const v of w.vents) dv = Math.min(dv, Math.hypot(v.x - x, v.y - y));
+      let score = w.light[c] * 1.5 + w.fert[c] - Math.abs(w.temp[c] - 0.5) * 5 - w.tox[c] * 8 + rng.next() * 0.3;
+      score -= Math.abs(dl - 12) * 0.12 + (dl < SCOPE_START + 2.5 ? 20 + (SCOPE_START + 2.5 - dl) * 3 : 0);
+      score += 3 * wet / all - Math.max(0, off - 34) * 0.15;   // room to grow into, and not hard against the map's edge   // the first drop is all water; the shore comes into view later
+      score -= Math.abs(dv - 18) * 0.04 + (dv < 11 ? 3 : 0);
+      if (score > bestS) { bestS = score; best = { x, y, c }; }
+    }
+    return best;
+  }
+
+  // One cell. Everything that will ever live here descends from it.
+  populate() {
+    const home = this.pickCradle();
+    this.scope = { x: home.x, y: home.y, hx: home.x, hy: home.y, r: SCOPE_START, max: Math.hypot(HALF, HALF) + 1, open: false };
+    this.stage = 0; this.soup = 1;
+    const sp = this.createSpecies({ genus: makeGenus(this.rng), epithet: makeEpithet(this.rng), hue: this.rng.range(STEM_HUE[0], STEM_HUE[1]), traits: [], plan: 0, guild: 3 });
+    sp.stem = true; sp.mods = modsFor(sp);
+    const genome = this.makeGenome(FIRST_CELL, sp);
+    this.adaptGenome(genome, home.c, 1, sp.mods);
+    const i = this.addAgent(sp.id, home.x, home.y, genome, 0, 0.9, 1);
+    this.aage[i] = 5 + 10 * genome[gLONG] - 4; this.arep[i] = 4;   // a few seconds alone, then the first division
+    for (let k = 0; k < 45; k++) this.spawnPlant();   // the soup
     this.tickSecond(0);
   }
 
+  // A scrap of the soup: organic matter nobody alive made, too thin for anything but a single cell to live on.
+  // That is the niche that never closes: whatever else evolves, there is always a living to be made as a cell.
   spawnPlant() {
     const w = this.world;
-    const x = this.rng.range(-HALF + 1, HALF - 1), y = this.rng.range(-HALF + 1, HALF - 1);
-    const c = w.cellAt(x, y);
-    if (w.land[c] || this.rng.next() > w.fert[c]) return;
-    this.addFood(x, y, 0, 14, 100);
+    for (let t = 0; t < 2; t++) {
+      this.scopePoint(1);
+      const c = w.cellAt(this._px, this._py);
+      if (w.land[c] || this.rng.next() > w.fert[c]) continue;
+      this.addFood(this._px, this._py, 2, 14, 100);
+      return;
+    }
   }
 
   // ── main step ──────────────────────────────────────────────────────────
 
   step(dt) {
-    if (this.over) return;
+    if (this.over || !(dt > 1e-6)) return;   // a zero-length frame would divide by zero in the energy sums
     this.time += dt; this.eraTime += dt;
     const w = this.world;
     for (const k of DIALS) {
@@ -524,13 +648,16 @@ export class Sim {
     }
     w.dial = this.dial;
     w.update(dt, this.time);
+    this.growScope(dt);
+    this._capK = this.capScale(); this._crowdK = this.crowdK();
 
     // scheduled events
     if (this.time >= this.nextEvent) {
       const gap = w.era.eventGap;
       const hurry = Math.max(0.55, 1 - this.eraTime / 1500);
       this.nextEvent = this.time + this.rng.range(gap[0], gap[1]) * hurry;
-      if (!this.quiet) scheduleEvent(this);   // the player can ask the planet to keep its own moods to itself
+      // the player can ask the planet to keep its own moods to itself; a drop of water is too small to have any
+      if (!this.quiet && this.scope.r >= EVENTS_FROM) scheduleEvent(this);
     }
     for (let k = this.pending.length - 1; k >= 0; k--) {
       const ev = this.pending[k];
@@ -542,7 +669,7 @@ export class Sim {
     }
 
     // food: a thin rain of organic matter from nowhere in particular; everything else has to be grown
-    this._foodAcc += w.era.food * 2 * (SOUP_END + (SOUP_START - SOUP_END) * Math.exp(-this.time / SOUP_TIME)) * (1 + Math.max(-0.9, w.climate.fert)) * dt;
+    this._foodAcc += w.era.food * 2 * this.soup * this.capScale() * (1 + Math.max(-0.9, w.climate.fert)) * dt;
     while (this._foodAcc >= 1) { this._foodAcc -= 1; if (this.fcount < MAXF - 80) this.spawnPlant(); }
     for (let f = 0; f < this.fn; f++) {
       if (!this.falive[f]) continue;
@@ -601,6 +728,9 @@ export class Sim {
     const aggro = g[o + gAGGRO];
     const hunts = this.ddrive[i] > 0.1 && this.dmeat[i] > 0.2;
     const myPower = this.dpower[i] * (1 + m.pack * Math.min(this.akin[i], 5) * 0.12), myTough = this.dtough[i];
+    // prey too rare to be worth searching for is left alone, and knows it
+    const rare = Math.max(6, 0.06 * CAP_SOFT[2] * this._capK), safe = sp.pop < rare;
+    let seen = 0;
     let kin = 0, kin5 = 0, kx = 0, ky = 0, crowd = 0, near = 0, threat = -1, threatD = 1e9, prey = -1, preyScore = 1e9, mate = -1, mateD = 1e9, graze = -1, grazeD = 1e9;
     const rooted = sp.rooted, browses = !rooted && this.dplant[i] > 0.45;
     const sick = this.adis[i] > 0;
@@ -626,20 +756,26 @@ export class Sim {
         if (spj.rooted) { if (browses && d2 < grazeD && spj.pop >= 8) { graze = j; grazeD = d2; } continue; }
         const d = Math.sqrt(d2);
         if (!m.lateral && d > R * (1 - this.dcamo[j])) continue;
-        const theyHunt = this.ddrive[j] > 0.1 && this.dpower[j] > myTough * 0.75;
+        // (a beast that does not bother with single cells is nothing for a single cell to run from)
+        const theyHunt = !safe && sp.plan >= spj.plan - 1 && this.ddrive[j] > 0.1 && this.dpower[j] > myTough * 0.75;
         // rare prey and tough, plant-like bodies are not worth a hunter's time
         // ...and neither is anything two body plans smaller: a beast does not chase single cells, it filters what they shed
-        const iHunt = hunts && spj.plan >= sp.plan - 1 && myPower > this.dtough[j] * 0.6 && spj.pop >= 6 && (hungry > 0.85 || (spj.pop >= 12 && (hungry > 0.55 || this.dauto[j] < 0.3)));
+        const could = hunts && spj.plan >= sp.plan - 1 && myPower > this.dtough[j] * 0.6;
+        // a hunter lives on things that move. Only a starving one grazes on what sits still, and it cannot raise young on that
+        const mover = this.dclass[j] === 2;
+        if (could && mover && seen < 250) seen++;
+        const iHunt = could && spj.pop >= rare && (hungry > 0.85 || (mover && spj.pop >= rare * 2));
         if (theyHunt && !(iHunt && aggro > 0.55)) { if (d < threatD) { threat = j; threatD = d; } }
         else if (iHunt) { const s = d / (0.5 + this.dmass[j]); if (s < preyScore) { prey = j; preyScore = s; } }
-        else if (aggro > 0.72 && d < 3.5 && spj.plan >= sp.plan - 1 && this.dpower[i] > this.dtough[j] * 0.6 && s_territorial(rng)) { prey = j; preyScore = 0; }
+        else if (aggro > 0.72 && d < 3.5 && spj.pop >= rare && spj.plan >= sp.plan - 1 && this.dpower[i] > this.dtough[j] * 0.6 && s_territorial(rng)) { prey = j; preyScore = 0; }
       }
     }
-    this.acrowd[i] = crowd; this.akin[i] = kin; this.anear[i] = near; this.akin5[i] = kin5; this.amate[i] = mate;
+    this.aprey[i] = seen; this.acrowd[i] = crowd; this.akin[i] = kin; this.anear[i] = near; this.akin5[i] = kin5; this.amate[i] = mate;
     if (rooted) { this.astate[i] = ST.IDLE; return; }   // it can only stand there and take what comes
 
     // flee
-    if (threat >= 0 && threatD < R * (0.45 + 0.5 * (1 - aggro))) {
+    // ...unless hunger has made it bold: a starving animal feeds under a hunter's nose
+    if (threat >= 0 && threatD < R * (0.45 + 0.5 * (1 - aggro)) * (hungry > 0.75 ? 0.35 : 1)) {
       const dx = x - this.ax[threat], dy = y - this.ay[threat], d = Math.hypot(dx, dy) + 0.01;
       let fx = dx / d, fy = dy / d;
       if (kin > 0 && g[o + gSOC] > 0.4) { fx += (kx / kin - x) * 0.04; fy += (ky / kin - y) * 0.04; }
@@ -665,7 +801,7 @@ export class Sim {
       const blockLand = w.era.land && !m.landOK && !m.flight;
       for (let cy = fy0; cy <= fy1; cy++) for (let cx = fx0; cx <= fx1; cx++) {
         for (let f = this.fhead[cy * HG + cx]; f >= 0; f = this.fnext[f]) {
-          const eff = this.ftype[f] === 0 ? ep : em;
+          const ft = this.ftype[f], eff = ft === 1 ? em : ft === 2 && sp.plan > 0 ? 0 : ep;
           if (eff < 0.15) continue;
           const dx = this.fx[f] - x, dy = this.fy[f] - y, d2 = dx * dx + dy * dy;
           if (d2 > FR2) continue;
@@ -710,7 +846,8 @@ export class Sim {
     if (auto > 0.25) {
       const gh = this.yieldAt(i, c) - here * 2;
       const a = rng.next() * 6.283, r = 5 + rng.next() * 7;
-      const px = clamp(x + Math.cos(a) * r, -HALF + 1, HALF - 1), py = clamp(y + Math.sin(a) * r, -HALF + 1, HALF - 1);
+      this.inScope(clamp(x + Math.cos(a) * r, -HALF + 1, HALF - 1), clamp(y + Math.sin(a) * r, -HALF + 1, HALF - 1), 0.6);
+      const px = this._px, py = this._py;
       const pc = w.cellAt(px, py);
       if (!(w.land[pc] && !m.landOK)) {
         const gp = this.yieldAt(i, pc) - this.stressAt(i, pc, m) * 2;
@@ -777,6 +914,7 @@ export class Sim {
         tx = clamp(tx, -HALF + 1, HALF - 1); ty = clamp(ty, -HALF + 1, HALF - 1);
       }
     }
+    if (this.inScope(tx, ty, 0.6)) { tx = this._px; ty = this._py; }
     this.atx[i] = tx; this.aty[i] = ty; this.astate[i] = state; this.atgt[i] = -1; this.atf[i] = -1;
   }
 
@@ -800,7 +938,7 @@ export class Sim {
         want = 0.85;
         const dx = tx - x, dy = ty - y, reach = this.drad[i] + 0.6 + m.absorb;
         if (dx * dx + dy * dy < reach * reach) {
-          const eff = this.ftype[f] === 0 ? this.dplant[i] : this.dmeat[i];
+          const eff = this.ftype[f] === 1 ? this.dmeat[i] : this.dplant[i];
           const room = this.dmaxE[i] - this.ae[i];
           const gain = this.fval[f] * eff;
           const fc = w.cellAt(this.fx[f], this.fy[f]);
@@ -835,6 +973,16 @@ export class Sim {
     else if (nx > HALF - 0.6) { nx = HALF - 0.6; vx = -Math.abs(vx) * 0.5; this.athink[i] = 0; }
     if (ny < -HALF + 0.6) { ny = -HALF + 0.6; vy = Math.abs(vy) * 0.5; this.athink[i] = 0; }
     else if (ny > HALF - 0.6) { ny = HALF - 0.6; vy = -Math.abs(vy) * 0.5; this.athink[i] = 0; }
+    const sc = this.scope;
+    if (!sc.open) {
+      const dx = nx - sc.x, dy = ny - sc.y, d2 = dx * dx + dy * dy, lim = sc.r - 0.4;
+      if (d2 > lim * lim) {
+        const d = Math.sqrt(d2), ux = dx / d, uy = dy / d, vr = vx * ux + vy * uy;
+        nx = sc.x + ux * lim; ny = sc.y + uy * lim;
+        if (vr > 0) { vx -= vr * ux * 1.5; vy -= vr * uy * 1.5; }
+        if (this.athink[i] > 0.1) this.athink[i] = 0.1;
+      }
+    }
     if (!m.landOK && !m.flight && !w.land[c]) {
       if (w.land[w.cellAt(nx, ny)]) {
         if (!w.land[w.cellAt(nx, y)]) { ny = y; vy = 0; }
@@ -915,15 +1063,17 @@ export class Sim {
     const fec = g[o + gFEC];
     if (this.arep[i] <= 0 && e > this.dmaxE[i] * (0.5 + 0.3 * (1 - fec)) && this.aage[i] > 5 + 10 * g[o + gLONG]) {
       // a species crowds itself out before it crowds out others; hunters hold territories
-      const sess = this.dclass[i] < 2;
-      if (this.akin5[i] >= (sess ? 4 : 7) || this.acrowd[i] >= 12) { this.arep[i] = 2; return; }
-      if (this.ddrive[i] > 0.1 && this.dmeat[i] > this.dplant[i] && this.akin[i] >= (m.pack > 0 ? 6 : 3)) { this.arep[i] = 3; return; }
-      const cls = this.dclass[i] + (w.land[c] ? 3 : 0), count = this.nClass[cls], soft = CAP_SOFT[cls], hard = CAP_HARD[cls];
+      const sess = this.dclass[i] < 2, ck = this._crowdK, capK = this._capK;
+      if (this.akin5[i] >= (sess ? 4 : 7) * ck || this.acrowd[i] >= 12 * ck) { this.arep[i] = 2; return; }
+      if (this.ddrive[i] > 0.1 && this.dmeat[i] > this.dplant[i] && (this.akin[i] >= (m.pack > 0 ? 6 : 3) * ck || this.aprey[i] < 4 * (this.akin[i] + 1))) { this.arep[i] = 3; return; }
+      const cls = this.dclass[i] + (w.land[c] ? 3 : 0), count = this.nClass[cls], soft = CAP_SOFT[cls] * capK, hard = CAP_HARD[cls] * capK;
       let landOnly = false;
-      if (count >= soft && this.rng.next() > (hard - count) / (hard - soft)) {
+      // a rare kind is not yet competing with its own: there is still room for it, whatever the crowd
+      const roomy = sp.pop < (sp.plan ? RARE_ROOM : RARE_ROOM_CELL) && (sp.stem || count < hard * 1.15);
+      if (!roomy && count >= soft && this.rng.next() > (hard - count) / (hard - soft)) {
         // the sea is full, but a shore dweller that can live on land may still seed the land
         const lc = this.dclass[i] + 3;
-        if (!(sess && m.landOK && !w.land[c] && this.nClass[lc] < CAP_SOFT[lc])) { this.arep[i] = 2.5; return; }
+        if (!(sess && m.landOK && !w.land[c] && this.nClass[lc] < CAP_SOFT[lc] * capK)) { this.arep[i] = 2.5; return; }
         landOnly = true;
       }
       this.breed(i, sp, m, fec, c, landOnly);
@@ -966,21 +1116,30 @@ export class Sim {
           const id = this.alleleSeq++;
           this.alleles[id] = { g: q, d: v - was, t: this.time, gen: this.agen[i] + 1, sp: sp.id, fx: [], hf: [] };
           tmp[q] = v; ttag[q] = id; sp.arisen++; mutant = true;
+          // ...and it shows: the newborn and everything descended from it wear a slightly different shade
+          tmp[gHUE] = clamp(tmp[gHUE] + (rng.next() < 0.5 ? -1 : 1) * (0.1 + rng.next() * 0.15), 0, 1);
         }
       }
       let bx = this.ax[i], by = this.ay[i];
       if (auto) {
-        // spores and seeds scatter; of two landing places the kinder one takes
-        let bestS = 0.55, found = false;
+        // spores and seeds scatter; of the places they land, the one that takes is bearable, productive and
+        // not already crowded. Bare ground beside a packed shallows is the best seedbed there is.
+        let best = -1e9, found = false;
         const ox = bx, oy = by;
         bx += rng.range(-1, 1); by += rng.range(-1, 1);
-        for (let t = 0; t < (landOnly ? 4 : 2); t++) {
+        for (let t = 0; t < (landOnly ? 4 : 3); t++) {
           const a = rng.next() * 6.283, far = (4 + rng.next() * 8) * m.reach;
-          const px = clamp(ox + Math.cos(a) * far, -HALF + 1, HALF - 1), py = clamp(oy + Math.sin(a) * far, -HALF + 1, HALF - 1);
-          const pc = w.cellAt(px, py);
+          this.inScope(clamp(ox + Math.cos(a) * far, -HALF + 1, HALF - 1), clamp(oy + Math.sin(a) * far, -HALF + 1, HALF - 1), 0.6);
+          const px = this._px, py = this._py, pc = w.cellAt(px, py);
           if (landOnly && !w.land[pc]) continue;
           const st = this.stressAt(i, pc, m);
-          if (st < bestS) { bestS = st; bx = px; by = py; found = true; }
+          if (st >= 0.55) continue;
+          let hx = ((px + HALF) / HC) | 0, hy = ((py + HALF) / HC) | 0;
+          if (hx >= HG) hx = HG - 1; if (hy >= HG) hy = HG - 1;
+          let tn = 0;
+          for (let j = this.hhead[hy * HG + hx]; j >= 0; j = this.hnext[j]) tn++;
+          const score = this.yieldAt(i, pc) / (1 + 0.25 * tn) - st * 0.5;
+          if (score > best) { best = score; bx = px; by = py; found = true; }
         }
         if (landOnly && !found) { this.arep[i] = 2.5; return; }   // no shore within reach of its spores
       } else { const a = rng.next() * 6.283; bx += Math.cos(a) * 0.9; by += Math.sin(a) * 0.9; }
@@ -993,6 +1152,8 @@ export class Sim {
       // every birth is a draw from the lottery: the lineage's stock of variation grows with it
       sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + DNA_PER_BIRTH * m.dna);
       if (mutant) this.emit({ t: 'fx', k: 'mutant', x: this.ax[child], y: this.ay[child], sp: sp.id });
+      else if (this.alive < 90) this.emit({ t: 'fx', k: 'birth', x: this.ax[child], y: this.ay[child], sp: sp.id });
+      if (this.stats.births === 1) this.emit({ t: 'first', x: this.ax[child], y: this.ay[child] });
     }
     this.ae[i] -= invest * (twins ? 1.24 : 1) * 1.05;
     const metab = 0.6 + g[o + gMETAB] * 0.9;
@@ -1120,6 +1281,11 @@ export class Sim {
         sp.guild = ph + ch + de > 0.25 ? (de > ph + ch ? 2 : ch > ph ? 1 : 0) : arr[NG + 7] > pop * 0.5 ? 4 : 3;
         this.guildPop[sp.guild] += pop;
       }
+    }
+    // only once every way of life has been counted can a lineage tell which of them stands empty
+    for (const sp of sps) {
+      if (sp.extinctAt >= 0 || sp.id >= sums.length) continue;
+      const pop = sp.pop;
       if (sp.mutBoost > 0) sp.mutBoost -= dt;
       if (pop <= 0 && dt > 0) { if (!this.hand.some(h => h.sp === sp.id)) this.extinct(sp); continue; }
       sp.dna = Math.min(this.dnaCost(sp) * 2, sp.dna + dt * 0.6 * sp.mods.dna);
@@ -1133,6 +1299,9 @@ export class Sim {
       w.o2 += (0.05 + 0.85 * this.photoRate / (this.photoRate + O2_HALF) - w.o2) * dt / O2_TIME;
       w.cycle(dt);
       for (let c = 0; c < NCELL; c++) w.cover[c] += (Math.min(1, cov[c]) - w.cover[c]) * 0.12;
+      // the soup is what is left over: the more living things there are to take up its ingredients, the less of it forms
+      const want = SOUP_END + (1 - SOUP_END) * clamp(1 - (nClass[0] + nClass[3]) / (SOUP_FADE * this.capScale()), 0, 1);
+      this.soup += (want - this.soup) * Math.min(1, dt / SOUP_LAG);
     }
 
     this._histAcc += dt;
@@ -1371,19 +1540,36 @@ export class Sim {
   // decides between old and new. Now and then it is a new body plan.
   evolve(sp) {
     const rng = this.rng;
+    const full = this.aliveSpecies().length >= MAX_SPECIES;
+    // an empty way of making a living comes first: the few that can use it leave the rest behind
+    const f = full ? null : this.founding(sp);
+    if (f && sp.pop < 12 && sp.stem && this.time < 300) return;   // the first lineage waits until it can spare the founders
     sp.dna -= this.dnaCost(sp);
     sp.cards++;
-    const ks = keystoneFor(sp);
-    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && sp.pop >= 12 && tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED
-      && (!ks.req || ks.req.every(r => sp.traits.includes(r))) && rng.chance(0.6)) {
-      // the leap is made by a few; the old form lives on beside them
-      const bud = sp.budded || (sp.budded = {});
-      if (this.time - (bud[ks.id] ?? -1e9) < 420) return;   // its daughters already made this leap; the old form stays what it is for a long while
-      if (sp.pop >= 22 && this.aliveSpecies().length < MAX_SPECIES && this.speciate(sp, 0, ks.id)) { bud[ks.id] = this.time; return; }   // a new kind of body always finds room
-      if (rng.chance(0.5)) { this.addTrait(sp, ks.id); this.emit({ t: 'trait', sp: sp.id, id: ks.id, name: ks.name, leap: true }); }
+    const bud = sp.budded || (sp.budded = {});
+    if (f && sp.pop >= 12 && this.speciate(sp, 0, f.trait, null, f)) { if (f.trait) bud[f.trait] = this.time; return; }
+    if (sp.stem) {
+      // the first lineage stays what it was. Its novelties leave with the few that carry them, or are lost.
+      const pool = eligibleTraits(sp).filter(t => !t.final && this.time - (bud[t.id] ?? -1e9) > 300);
+      const cousins = this.aliveSpecies().filter(o => o !== sp && o.kingdom === 'M' && o.guild === 3).length;
+      if (pool.length && sp.pop >= 16 && cousins < 2 && rng.chance(0.5)) {
+        const t = rng.weighted(pool, x => 1 / x.rarity);
+        if (this.speciate(sp, 0, t.id)) bud[t.id] = this.time;
+      }
       return;
     }
-    const bud = sp.budded || (sp.budded = {});
+    const ks = keystoneFor(sp);
+    // bare land that nothing of this kind has reached pulls at whatever is closest to being able to live there
+    const pull = !!ks && this.landPull(sp, ks);
+    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] * (pull ? 0.5 : 1) && sp.pop >= 12 && tierTraitCount(sp, sp.plan) >= (pull ? 1 : KEYSTONE_NEED)
+      && (!ks.req || ks.req.every(r => sp.traits.includes(r))) && (pull || rng.chance(0.6))) {
+      // the leap is made by a few; the old form lives on beside them
+      if (this.time - (bud[ks.id] ?? -1e9) < 420) return;   // its daughters already made this leap; the old form stays what it is for a long while
+      if (sp.pop >= 22 && !full && this.speciate(sp, 0, ks.id)) { bud[ks.id] = this.time; return; }   // a new kind of body always finds room
+      // with no room for another species, or too few to spare founders, the whole lineage changes instead
+      if (full || pull || rng.chance(0.5)) { this.addTrait(sp, ks.id); this.emit({ t: 'trait', sp: sp.id, id: ks.id, name: ks.name, leap: true }); }
+      return;
+    }
     const pool = eligibleTraits(sp).filter(t => this.time - (bud[t.id] ?? -1e9) > 300);
     if (pool.length && rng.next() < 0.85) {
       const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? (sp.plan >= 1 ? 8 : 3) : 1) / x.rarity);
@@ -1395,6 +1581,33 @@ export class Sim {
     }
     // otherwise a burst of copying errors or, among simple cells, a gene picked up from a neighbour
     if (sp.plan <= 1 && rng.chance(0.5)) this.borrowGene(sp); else sp.mutBoost = 100;
+  }
+
+  // Is there a way of making a living that nobody follows, which this lineage could found? Only free-swimming
+  // single cells can: they are what everything began as. Light first, since everything else comes to lean on it.
+  founding(sp) {
+    if (sp.kingdom !== 'M' || sp.plan !== 0 || sp.guild !== 3) return null;
+    const at = this.foundAt || (this.foundAt = [-1e9, -1e9, -1e9, -1e9, -1e9]), fresh = k => this.time - at[k] > 240;
+    const gp = this.guildPop, has = id => sp.traits.includes(id);
+    if (gp[0] < 3 && !has('chloroplast') && fresh(0)) return { arch: 0, trait: 'chloroplast' };
+    if (gp[2] < 3 && !has('saprotroph') && fresh(2)) return { arch: 2, trait: 'saprotroph' };
+    if (gp[1] < 3 && !has('chemoenzyme') && fresh(1)) {
+      // mineral eaters arise where the minerals are: among the cells already living beside a vent
+      let seed = -1, bd = 6 * 6;
+      for (let i = 0; i < this.n; i++) {
+        if (this.asp[i] !== sp.id) continue;
+        for (const v of this.world.vents) { const d = (v.x - this.ax[i]) ** 2 + (v.y - this.ay[i]) ** 2; if (d < bd) { bd = d; seed = i; } }
+      }
+      if (seed >= 0) return { arch: 1, trait: 'chemoenzyme', seed };
+    }
+    if (gp[4] < 3 && gp[3] >= Math.max(30, 60 * this.capScale()) && fresh(4)) return { arch: 4, trait: has('phago') ? null : 'phago', few: true };
+    return null;
+  }
+
+  landPull(sp, ks) {
+    if (!ks.mods.landOK) return false;
+    const n = this.nClass;
+    return (sp.kingdom === 'P' && n[3] < 4) || (sp.kingdom === 'F' && n[4] < 4 && n[3] >= 8);
   }
 
   borrowGene(sp) {
@@ -1411,31 +1624,34 @@ export class Sim {
 
   // A daughter species buds off: a whole subspecies that has drifted far enough (fromSub), or the few
   // carriers of a new trait, who start out as neighbours of the first one to have it.
-  speciate(parent, fromSub = 0, traitId = null, list = null) {
+  speciate(parent, fromSub = 0, traitId = null, list = null, found = null) {
     const rng = this.rng;
     let members = list || [];
     if (!list) for (let i = 0; i < this.n; i++) if (this.asp[i] === parent.id && (!fromSub || this.asub[i] === fromSub)) members.push(i);
     const sub = fromSub ? parent.subs[fromSub] : null;
-    if (members.length < (sub || list ? 4 : 20)) return null;
-    const seed = rng.pick(members);
+    if (members.length < (sub || list ? 4 : found ? 10 : 20)) return null;
+    const seed = found && found.seed !== undefined ? found.seed : rng.pick(members);
     let sx = this.ax[seed], sy = this.ay[seed];
     if (sub) { sx = sub.cx; sy = sub.cy; }
     members.sort((a, b) => ((this.ax[a] - sx) ** 2 + (this.ay[a] - sy) ** 2) - ((this.ax[b] - sx) ** 2 + (this.ay[b] - sy) ** 2));
-    const take = sub || list ? members.length : Math.min(16, Math.max(6, Math.floor(members.length * 0.18)));
+    const take = sub || list ? members.length : found ? (found.few ? 4 : clamp(Math.floor(members.length * 0.3), 5, 16)) : Math.min(16, Math.max(6, Math.floor(members.length * 0.18)));
     const sibs = this.species.filter(s => s.genus === parent.genus).map(s => s.epithet);
     const sp = this.createSpecies({
-      genus: parent.genus, epithet: sub && !sibs.includes(sub.name) ? sub.name : makeEpithet(rng, sibs), hue: this.pickHue(parent.kingdom, parent.hue),
+      genus: parent.genus, epithet: sub && !sibs.includes(sub.name) ? sub.name : makeEpithet(rng, sibs),
+      hue: found && FOUND_HUE[found.arch] ? rng.range(FOUND_HUE[found.arch][0], FOUND_HUE[found.arch][1]) % 1 : this.pickHue(parent.kingdom, parent.hue),
       traits: parent.traits, plan: parent.plan, parent: parent.id, lineage: parent.lineage, kingdom: parent.kingdom, guild: parent.guild,
     });
     sp.cards = parent.cards; sp.dna = rng.range(0, 20); sp.planAt = parent.planAt;
+    const toward = found ? ARCHETYPES[found.arch].genes : null;
+    if (found) { sp.guild = found.arch; this.guildPop[found.arch] += take; (this.foundAt || (this.foundAt = [-1e9, -1e9, -1e9, -1e9, -1e9]))[found.arch] = this.time; }
     // the founders' genes are already their own; a subspecies arrives as it is, trait founders with a shove
     const shifts = [];
     const shiftable = [gSIZE, gSPEED, gDIET, gAGGRO, gARMOR, gWEAPON, gFEC, gSOC, gMETAB, gSENSE, gTHERMO, gHAB, gLONG, gCAMO];
-    if (!sub && !list) {
+    if (!sub && !list && !found) {
       // an empty way of making a living pulls: with nothing hunting, or nothing rotting the dead, the
       // founders that lean that way are the ones with room to found something
       const gp = this.guildPop, mobile = parent.guild === 3 && parent.kingdom !== 'P' && parent.kingdom !== 'F';
-      if (mobile && gp[4] < 8 && gp[3] > 70 && rng.chance(0.6)) shifts.push([gDIET, 0.4], [gAGGRO, 0.25], [gWEAPON, 0.25], [gSPEED, 0.1]);
+      if (mobile && gp[4] < 8 && gp[3] > Math.max(24, 70 * this.capScale()) && rng.chance(0.6)) shifts.push([gDIET, 0.4], [gAGGRO, 0.25], [gWEAPON, 0.25], [gSPEED, 0.1]);
       else if (parent.kingdom === 'M' && parent.guild <= 1 && gp[2] < 8 && rng.chance(0.6)) shifts.push([gDECOMP, 0.7], [gPHOTO, -0.6], [gCHEMO, -0.6]);
       else if (parent.kingdom === 'M' && parent.guild <= 2 && gp[3] + gp[4] < 8 && rng.chance(0.6)) shifts.push([gPHOTO, -0.8], [gCHEMO, -0.8], [gDECOMP, -0.8], [gSPEED, 0.25], [gSENSE, 0.2], [gDIET, -0.3]);
       else for (let k = 0; k < 4; k++) shifts.push([rng.pick(shiftable), rng.range(0.12, 0.3) * (rng.chance(0.5) ? 1 : -1)]);
@@ -1445,13 +1661,14 @@ export class Sim {
       parent.pop--; sp.pop++;
       this.asp[i] = sp.id; this.asub[i] = 0;
       for (const [k, d] of shifts) this.genes[i * NG + k] = clamp(this.genes[i * NG + k] + d, 0, 1);
+      if (toward) for (const k in toward) this.genes[i * NG + GI[k]] += (toward[k] - this.genes[i * NG + GI[k]]) * 0.85;
       this.astate[i] = ST.IDLE; this.atgt[i] = -1;
     }
     if (sub) { sub.gone = true; sub.pop = 0; }
     const def = traitId ? TRAIT_BY_ID[traitId] : null;
     if (def) this.addTrait(sp, traitId);
     else { sp.geomVersion++; for (let q = 0; q < take; q++) this.derive(members[q]); }
-    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, fromSub: sub ? sub.name : '', trait: def ? def.name : '', leap: !!(def && def.plan), niche: !!list });
+    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, fromSub: sub ? sub.name : '', trait: def ? def.name : '', leap: !!(def && def.plan), niche: !!list, found: found ? found.arch : -1 });
     return sp;
   }
 
@@ -1506,7 +1723,7 @@ export class Sim {
     const food = [];
     for (let f = 0; f < this.fn; f++) if (this.falive[f]) food.push(r2(this.fx[f]), r2(this.fy[f]), this.ftype[f], r2(this.fval[f]), r2(this.fttl[f]));
     return {
-      v: 4, quiet: !!this.quiet, dial: this.dial, dialTarget: this.dialTarget, strikeAt: this.strikeAt, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s,
+      v: 5, foundAt: this.foundAt, scope: this.scope, soup: this.soup, stage: this.stage, quiet: !!this.quiet, dial: this.dial, dialTarget: this.dialTarget, strikeAt: this.strikeAt, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s,
       hand: this.hand, photoRate: this.photoRate,
       over: this.over, won: this.won, stats: this.stats, nextEvent: this.nextEvent, nextSpeciation: this.nextSpeciation,
       lastEvent: this.lastEvent, pending: this.pending, uid: this.uid,
@@ -1518,7 +1735,7 @@ export class Sim {
   }
 
   static deserialize(d) {
-    if (d.v !== 4) throw new Error('save from an older version');
+    if (d.v !== 5) throw new Error('save from an older version');
     const sim = new Sim({ seed: d.seed, era: d.era, blank: true });
     sim.time = d.time; sim.eraTime = d.eraTime; sim.rng.s = d.rng >>> 0; sim.hand = d.hand || []; sim.photoRate = d.photoRate || 0;
     sim.over = d.over; sim.won = d.won; sim.stats = d.stats; sim.nextEvent = d.nextEvent; sim.nextSpeciation = d.nextSpeciation;
@@ -1526,8 +1743,9 @@ export class Sim {
     for (const k of DIALS) { sim.dial[k] = (d.dial && d.dial[k]) || 0; sim.dialTarget[k] = (d.dialTarget && d.dialTarget[k]) || 0; }
     sim.strikeAt = d.strikeAt || 0; sim.world.dial = sim.dial; sim.quiet = !!d.quiet;
     sim.world.restoreDynamic(d.world || {});
+    sim.scope = d.scope; sim.soup = d.soup; sim.stage = d.stage; if (d.foundAt) sim.foundAt = d.foundAt.map(v => v ?? -1e9);
     sim.alleles = d.alleles || {}; sim.alleleSeq = d.alleleSeq || 1;
-    sim.species = d.species.map(s => { const sp = { ...s, pop: 0 }; sp.mods = aggregateMods(sp.traits); return sp; });
+    sim.species = d.species.map(s => { const sp = { ...s, pop: 0 }; sp.mods = modsFor(sp); return sp; });
     const a = d.a, tmp = new Float32Array(NG);
     for (let q = 0; q < a.sp.length; q++) {
       for (let k = 0; k < NG; k++) tmp[k] = a.genes[q * NG + k];
@@ -1544,5 +1762,13 @@ export class Sim {
 }
 
 function s_territorial(rng) { return rng.next() < 0.3; }
+
+// A species' traits added up. The first lineage has no traits to add, only what a bare cell has always had:
+// when times turn bad it shuts down and waits, which is why its kind outlasts nearly everything.
+function modsFor(sp) {
+  const m = aggregateMods(sp.traits);
+  if (sp.stem) { m.stress *= 0.7; m.thermoTol += 0.05; m.osmoTol += 0.05; }
+  return m;
+}
 
 export { NCELL };

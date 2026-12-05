@@ -5,7 +5,7 @@
 <title>Clade</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#05121a">
-<meta name="description" content="A natural selection sandbox. Shape a planet and watch microbes become plants, fungi and animals.">
+<meta name="description" content="A natural selection sandbox. One cell in a drop of water becomes plants, fungi and animals on a planet you shape.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
@@ -19,6 +19,7 @@
     <button class="era" id="eraBtn" type="button" aria-label="Open species list">
       <span class="era-name" id="eraName">Primordial Soup</span>
       <span class="era-clock"><span id="clock">3,800</span> million years ago <i id="season" class="season"></i></span>
+      <span class="era-scale" id="scale">A drop of water</span>
     </button>
     <div class="top-right">
       <button class="chip-btn" id="speedBtn" type="button" aria-label="Change speed">1&times;</button>
@@ -93,7 +94,7 @@
   <div class="start-inner">
     <p class="kicker">A natural selection sandbox</p>
     <h1 class="title">Clade</h1>
-    <p class="lede">A bare planet and a few kinds of cell. You do not design what life becomes. You shape the world it has to survive.</p>
+    <p class="lede">One cell in a drop of water on a bare planet. You do not design what it becomes. You shape the world its descendants have to survive.</p>
     <div class="seed-row">
       <label for="seedInput">World</label>
       <input id="seedInput" type="text" inputmode="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -134,7 +135,9 @@
         <p><b>You are the planet.</b> Nothing here is yours to breed or steer. Every birth copies a parent with small errors, the unfit die first, and what is left is what you see.</p>
         <p><b>Shape</b> changes the ground. Drag with <b>Raise</b> to push up a ridge, or with <b>Carve</b> to cut a channel: divide a sea or a continent and the two halves of a species stop mixing, drift apart, become subspecies and then species. <b>Vent</b> opens a volcanic vent. <b>Move</b> lifts a handful of organisms and sets them down wherever you tap next. Two fingers always pan and zoom.</p>
         <p><b>World</b> holds the climate: temperature, oxygen, salt, sunlight, toxins, nutrients, sea level and radiation. Each slider pushes the whole planet, slowly. Below them are disasters and gifts you aim with a tap.</p>
-        <p><b>Kingdoms.</b> Everything starts as microbes: some live on light, some on rock, some on the dead, some by eating others. When a lineage learns to hold its cells together it commits: light eaters become plants, rot eaters become fungi, eaters become animals. Rock eaters stay microbes.</p>
+        <p><b>One cell.</b> Everything descends from a single cell that eats the soup it floats in. It divides, the copies are never quite exact, and now and then a few of its descendants turn up something new and go their own way: living on light, on rock, on the dead, or on each other. The rest carry on as they were. The first lineage is hard to kill: when times are bad its last few cells sit them out as spores.</p>
+        <p><b>The dish.</b> Life is confined to a circle around where it began. The circle widens as life fills it, drifts toward the middle of the map, and jumps outward with each new age: a drop, a tide pool, a lagoon, a sea, and at last the whole planet. Your tools and disasters reach only as far as the edge, and come in its size.</p>
+        <p><b>Kingdoms.</b> When a lineage learns to hold its cells together it commits: light eaters become plants, rot eaters become fungi, eaters become animals. Rock eaters stay microbes. Plants reach the land first; fungi and animals follow what they shed.</p>
         <p><b>They need each other.</b> Plants turn light and nutrients into food and oxygen. Animals eat plants and each other. Everything that dies becomes dead matter; fungi and rot microbes turn it back into the nutrients plants need. Break one link and watch the rest.</p>
         <p><b>Sex</b> has to evolve before animals can build complex bodies or plants can make seeds. It reshuffles genes and raises the mutation supply. <b>Radiation</b> raises it for everyone.</p>
         <p><b>Lens</b> maps the climate, nutrients and dead matter. <b>Find</b> steps through the living species. <b>Life</b> lists every species, what is killing it and which mutations are spreading in it.</p>

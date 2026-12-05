@@ -139,6 +139,21 @@ void main() {
   gl_FragColor = vec4(applyFog(col, vWorld), mix(0.3 + glint * 0.35, 0.92, edge));
 }`;
 
+// Everything beyond the edge of the dish is still dark; the edge itself catches the light like glass.
+const DISH_FRAG = `
+uniform vec3 uScope; uniform vec3 uCol; uniform float uTime;
+varying vec3 vWorld;
+void main() {
+  vec2 q = vWorld.xz - uScope.xy;
+  float d = length(q), r = uScope.z;
+  float w = 0.5 + r * 0.035;
+  float a = smoothstep(r - w * 0.4, r + w, d);
+  float rim = exp(-pow((d - r) / (w * 0.45), 2.0));
+  float shimmer = 0.75 + 0.25 * sin(atan(q.y, q.x) * 9.0 + uTime * 0.6);
+  vec3 col = uCol * 0.28 + vec3(0.7, 0.9, 1.0) * rim * 0.5 * shimmer;
+  gl_FragColor = vec4(col, max(a * 0.95, rim * 0.5));
+}`;
+
 const SIMPLE_VERT = `
 varying vec3 vWorld; varying vec2 vUv;
 void main() { vUv = uv; vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`;
@@ -265,6 +280,15 @@ export class View {
     this.water.renderOrder = 2;
     this.scene.add(this.water);
 
+    this.dishU = { uScope: { value: new THREE.Vector3(0, 0, 999) }, uCol: { value: new THREE.Vector3() }, uTime: this.shared.uTime };
+    this.dish = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+      uniforms: this.dishU, vertexShader: SIMPLE_VERT, fragmentShader: DISH_FRAG, transparent: true, depthTest: false, depthWrite: false,
+    }));
+    this.dish.position.y = 0.1; this.dish.renderOrder = 6; this.dish.frustumCulled = false; this.dish.visible = false;
+    this.scene.add(this.dish);
+    this.auto = null;      // 'life': the camera eases out as life spreads; 'all': it keeps the whole dish in frame; null: the player has it
+    this.maxDist = 140; this._lifeR = 3; this._lifeAt = -1; this._lifeX = 0; this._lifeY = 0;
+
     // creatures
     this.bodyMats = [];
     this.recs = new Map();
@@ -374,6 +398,7 @@ export class View {
       s.uDeep.value.set(th.deep[0] * 0.85, th.deep[1] * 0.85, th.deep[2] * 0.85);
       this.scene.background = new THREE.Color().setRGB(th.fog[0], th.fog[1], th.fog[2], THREE.SRGBColorSpace);
       this.snowU.uCol.value.set(th.snow[0], th.snow[1], th.snow[2]);
+      this.dishU.uCol.value.set(th.fog[0], th.fog[1], th.fog[2]);
       this.planeY = 0;
       this._plane.constant = 0;
       this.target.y = 0;
@@ -445,6 +470,9 @@ export class View {
     const dim = 1 + Math.min(0, w.climate.light) * 1.2;
     this.shared.uDim.value += (dim - this.shared.uDim.value) * Math.min(1, dt * 2);
 
+    const sc = sim.scope;
+    this.dish.visible = !sc.open;
+    this.dishU.uScope.value.set(sc.x, sc.y, sc.r);
     this.updateCreatures(dt);
     this.updateFood();
     this.updateSpots();
@@ -546,15 +574,16 @@ export class View {
     for (let f = 0; f < sim.fn; f++) {
       if (!sim.falive[f]) continue;
       const x = sim.fx[f], z = sim.fy[f];
-      const meat = sim.ftype[f] === 1;
+      const meat = sim.ftype[f] === 1, soup = sim.ftype[f] === 2;
       const g = w.heightAt(x, z);
       const onLand = g > 0;
-      const s = meat ? 0.34 + Math.min(0.4, sim.fval[f] * 0.012) : onLand ? 0.46 : 0.36;
+      const s = meat ? 0.34 + Math.min(0.4, sim.fval[f] * 0.012) : soup ? 0.2 : onLand ? 0.46 : 0.36;
       const y = onLand ? g + s * 0.8 : Math.max(g + 0.5, -0.5);
       const o = k * 16;
       m[o] = s; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0; m[o + 4] = 0; m[o + 5] = onLand ? s * 1.5 : s; m[o + 6] = 0; m[o + 7] = 0;
       m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = s; m[o + 11] = 0; m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
       if (meat) { ca[k * 3] = 0.95; ca[k * 3 + 1] = 0.4; ca[k * 3 + 2] = 0.42; }
+      else if (soup) { const v = 0.75 + ((f * 0.61) % 1) * 0.3; ca[k * 3] = 0.82 * v; ca[k * 3 + 1] = 0.86 * v; ca[k * 3 + 2] = 0.72 * v; }   // scraps of the soup: small and pale
       else { const v = 0.8 + ((f * 0.61) % 1) * 0.4; ca[k * 3] = th.food[0] * v; ca[k * 3 + 1] = th.food[1] * v; ca[k * 3 + 2] = th.food[2] * v; }
       mo[k * 2] = f * 1.7; mo[k * 2 + 1] = 0;
       k++;
@@ -647,8 +676,66 @@ export class View {
 
   // ── camera ─────────────────────────────────────────────────────────────
 
+  // How far back the camera must sit for a circle of radius r on the ground to fit the screen.
+  fitDist(r) {
+    const t = Math.tan((this.camera.fov * Math.PI) / 360);
+    return Math.max((r * 1.1) / (t * this.camera.aspect), (r * 0.95 * Math.sin(PITCH)) / t);
+  }
+
+  // Start again from the first cell: close in, following life outward.
+  frameScope() {
+    const sc = this.sim.scope;
+    this.follow = null; this._lifeAt = -1; this._lifeR = 3;
+    if (sc.open) { this.auto = null; this.dist = 60; return; }
+    this.auto = 'life';
+    this.dist = Math.min(this.autoCap(), this.fitDist(this.lifeRadius()));
+    this.target.x = this._lifeX; this.target.z = this._lifeY;
+  }
+
+  // The circle that holds everything alive: its centre goes to _lifeX, _lifeY and its radius is returned.
+  // With one cell that is a close-up; once life fills the dish it is the dish.
+  lifeRadius() {
+    const sim = this.sim, sc = sim.scope;
+    if (this.time - this._lifeAt < 0.4 && this._lifeAt >= 0) return this._lifeR;
+    this._lifeAt = this.time;
+    let n = 0, cx = 0, cy = 0;
+    for (let i = 0; i < sim.n; i++) if (sim.asp[i] >= 0) { n++; cx += sim.ax[i]; cy += sim.ay[i]; }
+    if (!n) { this._lifeX = sc.x; this._lifeY = sc.y; return this._lifeR = 4; }
+    cx /= n; cy /= n;
+    // a crowd is framed by the dish it lives in, a handful by where they happen to be
+    const k = Math.min(1, n / 24);
+    cx += (sc.x - cx) * k; cy += (sc.y - cy) * k;
+    let m = 0;
+    for (let i = 0; i < sim.n; i++) {
+      if (sim.asp[i] < 0) continue;
+      const d = (sim.ax[i] - cx) ** 2 + (sim.ay[i] - cy) ** 2;
+      if (d > m) m = d;
+    }
+    this._lifeX = cx; this._lifeY = cy;
+    return this._lifeR = Math.min(sc.r, Math.sqrt(m) + 3.2);
+  }
+  // Left to itself the camera stays close enough to see bodies; bigger bodies let it stand further back.
+  autoCap() { return 46 + 16 * this.sim.eraIdx; }
+
+  // The player zoomed by hand: the camera is theirs, unless they pulled all the way out to see everything.
+  zoom(f) {
+    this.dist *= f;
+    this.auto = f > 1 && this.dist >= this.maxDist * 0.98 && !this.sim.scope.open ? 'all' : null;
+  }
+
   updateCamera(dt) {
-    this.dist = Math.max(14, Math.min(140, this.dist));
+    const sc = this.sim.scope;
+    this.maxDist = sc.open ? 140 : Math.max(12, Math.min(140, this.fitDist(sc.r) * 1.15));
+    if (sc.open) this.auto = null;
+    if (this.auto) {
+      const life = this.auto === 'life';
+      const want = life ? Math.min(this.autoCap(), this.fitDist(this.lifeRadius())) : this.maxDist;
+      // pull back promptly, close in only slowly: two cells swimming apart should not make the view pump
+      this.dist += (want - this.dist) * Math.min(1, dt * (want > this.dist ? 0.9 : 0.12));
+      const k = Math.min(1, dt * 1.2), tx = life ? this._lifeX : sc.x, tz = life ? this._lifeY : sc.y;
+      this.target.x += (tx - this.target.x) * k; this.target.z += (tz - this.target.z) * k;
+    }
+    this.dist = Math.max(6, Math.min(this.maxDist, this.dist));
     // keep most of the frame inside the world; the far edge shows more ground than the near one
     const lx = HALF - Math.min(34, this.dist * 0.22), zMin = -HALF + Math.min(46, this.dist * 0.42), zMax = HALF - Math.min(24, this.dist * 0.12);
     this.target.x = Math.max(-lx, Math.min(lx, this.target.x));
@@ -657,6 +744,11 @@ export class View {
       const k = Math.min(1, dt * 3);
       this.target.x += (this.follow.x - this.target.x) * k; this.target.z += (this.follow.y - this.target.z) * k;
       if (Math.hypot(this.follow.x - this.target.x, this.follow.y - this.target.z) < 0.4) this.follow = null;
+    }
+    if (!sc.open) {
+      // ...and never look away from the dish
+      const dx = this.target.x - sc.x, dz = this.target.z - sc.y, d = Math.hypot(dx, dz);
+      if (d > sc.r) { this.target.x = sc.x + dx / d * sc.r; this.target.z = sc.y + dz / d * sc.r; }
     }
     let sx = 0, sy = 0;
     if (this.shakeAmt > 0.01) { sx = (Math.random() - 0.5) * this.shakeAmt; sy = (Math.random() - 0.5) * this.shakeAmt; this.shakeAmt *= Math.pow(0.02, dt); }
@@ -668,7 +760,7 @@ export class View {
     this.shared.uFogD.value = this.theme.fogD * Math.min(1, 62 / this.dist);
   }
 
-  focus(x, y, dist) { this.follow = { x, y }; if (dist) this.dist = dist; }
+  focus(x, y, dist) { this.follow = { x, y }; this.auto = null; if (dist) this.dist = dist; }
 
   screenToWorld(px, py) {
     this._v2.set((px / this.w) * 2 - 1, -(py / this.h) * 2 + 1);
@@ -681,7 +773,7 @@ export class View {
     const worldPerPx = (2 * this.dist * Math.tan((this.camera.fov * Math.PI) / 360)) / this.h;
     this.target.x -= dxPx * worldPerPx;
     this.target.z -= (dyPx * worldPerPx) / Math.sin(PITCH);
-    this.follow = null;
+    this.follow = null; this.auto = null;
   }
 
   // Nearest organism to a screen point, within a finger's width.

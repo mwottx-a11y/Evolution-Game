@@ -44,6 +44,8 @@ h1, h2 { font-family: var(--display); font-weight: 400; margin: 0; text-wrap: ba
 .era-name { font-family: var(--display); font-size: clamp(26px, 7.4vw, 38px); line-height: 1; letter-spacing: 0.005em; }
 .era-clock { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; letter-spacing: 0.03em; }
 .era-clock #clock { color: var(--amber); font-weight: 600; }
+.era-scale { font-size: 12px; color: var(--ink, #e8f1f2); opacity: 0.85; letter-spacing: 0.03em; margin-top: 2px; }
+.era-scale::before { content: ""; display: inline-block; width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; margin-right: 6px; vertical-align: -1px; opacity: 0.8; }
 .season { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; background: var(--dim); vertical-align: 1px; }
 .top-right { display: flex; gap: 8px; flex: none; }
 .chip-btn { min-width: 44px; height: 44px; padding: 0 12px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); font-weight: 600; font-variant-numeric: tabular-nums; display: grid; place-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
