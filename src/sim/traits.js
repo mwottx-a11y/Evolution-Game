@@ -147,21 +147,22 @@ export const TRAITS = [
   T('deathcap', 'Death cap', 4, 'defend', 2, 'Looks edible.', { retaliate: 0.8, venom: 0.4 }, F),
 ];
 
-const GATE = typeof process !== 'undefined' && process.env && process.env.GATE ? Number(process.env.GATE) : 0;   // EXPERIMENT
 // Keystones change the body plan. The first lineage to take each one opens a new age for the planet.
 // Plants, fungi and animals share the first and then climb their own ladders.
-const ADHESION = T('adhesion', 'Cell adhesion', 0, 'keystone', 3, 'Daughter cells stop drifting apart. A body begins: too big to swallow, and cheaper to run for its size.', { energy: 1.25, defense: 0.05, upkeep: 0.85, life: 1.15 }, GATE === 1 ? { plan: 1, req: ['sex'] } : { plan: 1 });
+// Sex comes before bodies, as it did: only a line that already has it can take the first step, so
+// everything with more than one cell has two parents when it can.
+const ADHESION = T('adhesion', 'Cell adhesion', 0, 'keystone', 3, 'Daughter cells stop drifting apart. A body begins: too big to swallow, and cheaper to run for its size. Only a line that already has sex takes this step.', { energy: 1.25, defense: 0.05, upkeep: 0.85, life: 1.15 }, { plan: 1, req: ['sex'] });
 export const KEYSTONES = {
   A: [ADHESION,
     T('bilateral', 'Head and nerve cord', 1, 'keystone', 3, 'A front, a back, and a knot of nerves deciding where to go.', { sense: 1.2, speed: 1.15, think: 0.85 }, { plan: 2, req: ['sex'] }),
     T('tetrapod', 'Lungs and limbs', 2, 'keystone', 3, 'Breathes air and walks. The shore is open.', { landOK: true, habTol: 0.1 }, { plan: 3 }),
     T('endotherm', 'Warm blood', 3, 'keystone', 3, 'An inner furnace. Active in any weather, hungry always.', { thermoTol: 0.18, upkeep: 1.15, speed: 1.15, landSpeed: 1.1 }, { plan: 4 })],
   P: [ADHESION,
-    T('tissue', 'Stalk and blade', 1, 'keystone', 3, 'Cells commit to being root, stem or leaf. The body stays where it grows.', { photo: 1.15, energy: 1.3 }, GATE === 2 ? { plan: 2, req: ['sex'] } : { plan: 2 }),
+    T('tissue', 'Stalk and blade', 1, 'keystone', 3, 'Cells commit to being root, stem or leaf. The body stays where it grows.', { photo: 1.15, energy: 1.3 }, { plan: 2 }),
     T('vascular', 'Veins and roots', 2, 'keystone', 3, 'Plumbing that lifts water out of the ground. The land turns green.', { landOK: true, habTol: 0.12, osmoTol: 0.08 }, { plan: 3 }),
     T('seed', 'Seeds', 3, 'keystone', 3, 'An embryo packed with lunch and a coat. Forests follow.', { amniote: true, energy: 1.3, life: 1.3 }, { plan: 4, req: ['sex'] })],
   F: [ADHESION,
-    T('hyphae', 'Hyphae', 1, 'keystone', 3, 'Threads one cell wide that grow through their food.', { decomp: 1.15, energy: 1.2 }, GATE === 2 ? { plan: 2, req: ['sex'] } : { plan: 2 }),
+    T('hyphae', 'Hyphae', 1, 'keystone', 3, 'Threads one cell wide that grow through their food.', { decomp: 1.15, energy: 1.2 }, { plan: 2 }),
     T('mycelium', 'Mycelium', 2, 'keystone', 3, 'A web of threads that can live in soil. The dead of the land have a use.', { landOK: true, habTol: 0.12, osmoTol: 0.08 }, { plan: 3 }),
     T('fruiting', 'Fruiting bodies', 3, 'keystone', 3, 'The web sends up towers to cast its spores on the wind.', { amniote: true, reach: 1.4, life: 1.2 }, { plan: 4 })],
 };
@@ -170,7 +171,6 @@ export const TRAIT_BY_ID = {};
 for (const t of TRAITS) TRAIT_BY_ID[t.id] = t;
 for (const k in KEYSTONES) for (const t of KEYSTONES[k]) TRAIT_BY_ID[t.id] = t;
 
-export const SEX_GATE = GATE;
 export const KEYSTONE_NEED = 1; // traits of a lineage's current tier before its keystone can arise
 
 // The next rung for a lineage. A microbe's kingdom is settled by how it makes its living (guild:

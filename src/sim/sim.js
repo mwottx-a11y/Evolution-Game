@@ -3,7 +3,7 @@
 
 import { Rng, clamp, smooth } from './rng.js';
 import { NG, GI } from './genes.js';
-import { TRAIT_BY_ID, KEYSTONES, KEYSTONE_NEED, SEX_GATE, aggregateMods, eligibleTraits, tierTraitCount, keystoneFor, kingdomForGuild } from './traits.js';
+import { TRAIT_BY_ID, KEYSTONES, KEYSTONE_NEED, aggregateMods, eligibleTraits, tierTraitCount, keystoneFor, kingdomForGuild } from './traits.js';
 import { World, WORLD, HALF, ERAS, NCELL, G, CELL } from './world.js';
 import { makeGenus, makeEpithet } from './names.js';
 import { EVENT_BY_ID, scheduleEvent } from './events.js';
@@ -42,6 +42,7 @@ export const STAGE_OPEN = 'The planet';
 const MUT_TRAIT = [0.10, 0.12, 0.12, 0.10, 0.10];
 const MAX_FORMS = 128, FORMS_PER_SPECIES = 8, MAX_MINOR = 48;   // what the browser can draw and track at once
 const VAR_EST = 10;               // carriers at which a mutant line counts as established
+const SEX_DRAW = 0.2;             // share of a single cell's new traits that are sexual reproduction, until its line has it
 export const MATE_DIFF = 2;       // two sexual parents can differ by this many traits and still have young; past that they are strangers
 const SPEC_POP = 12, SPEC_TIME = 240;   // an established clonal line that has lived beside its parent this long is a species
 // ways of making a living that a free single cell can stumble into, each a single large change in one cell
@@ -1667,7 +1668,7 @@ export class Sim {
   pickMutation(sp, child, room) {
     const rng = this.rng, have = new Set(sp.traits);
     const ks = keystoneFor(sp);
-    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && (tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED || (SEX_GATE && ks.req && ks.req.includes('sex')))
+    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED
       && (!ks.req || ks.req.every(r => have.has(r))) && rng.chance(0.5)) return { id: ks.id };
     const free = sp.kingdom === 'M' && sp.plan === 0 && sp.guild === 3;
     if (free && rng.chance(0.45)) {
@@ -1680,6 +1681,9 @@ export class Sim {
       });
       if (opts.length) { const f = rng.weighted(opts, x => x.w); return { id: f.trait, arch: f.arch }; }
     }
+    // sex is the door to everything with more than one cell, so like the changes above it is not held back
+    // by how many lines a species is already followed in
+    if (sp.plan === 0 && !have.has('sex') && rng.chance(SEX_DRAW)) return { id: 'sex' };
     // (a species already followed in as many forms as the browser can afford gets only the changes above)
     if (!room) return null;
     // single cells also pick up genes from their neighbours
@@ -1693,7 +1697,7 @@ export class Sim {
     }
     const pool = eligibleTraits(sp).filter(t => !(free && t.id in FOUNDER_ARCH));
     if (!pool.length) return null;
-    const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? (SEX_GATE === 1 ? (sp.plan >= 1 ? 8 : 14) : SEX_GATE === 2 ? (sp.plan >= 1 ? 24 : 3) : (sp.plan >= 1 ? 8 : 3)) : 1) / x.rarity);
+    const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? 3 : 1) / x.rarity);
     return { id: t.id };
   }
 
@@ -1771,8 +1775,8 @@ export class Sim {
       const mixes = mine.some(a => a.mods.sexual && rest.some(o => this.compatible(a, o)));
       const strangers = !apart && !mixes && v.mods.sexual && rest.some(o => o.mods.sexual && o.plan === v.plan);   // sexual on both sides, and no pair can breed
       if (!apart && (mixes || (!strangers && this.time - v.estAt < SPEC_TIME))) continue;
-      if (nKinds >= (apart ? MAX_SPECIES + 8 : MAX_SPECIES - 4)) continue;
-      if (!apart && this.kinds().filter(o => o.sid !== v.sid && o.guild === v.guild && o.kingdom === v.kingdom).length >= 2) continue;
+      if (nKinds >= (apart ? MAX_SPECIES + 8 : strangers ? MAX_SPECIES + 12 : MAX_SPECIES - 4)) { if (strangers) this.stats.strangersHeld = (this.stats.strangersHeld || 0) + 1; continue; }
+      if (!apart && !strangers && this.kinds().filter(o => o.sid !== v.sid && o.guild === v.guild && o.kingdom === v.kingdom).length >= 2) continue;
       this.promote(v, mine, top, strangers);
       nKinds++;
     }
@@ -1841,7 +1845,7 @@ export class Sim {
     const plan = guild === 1 ? 0 : Math.max(0, this.eraIdx - rng.int(2));
     const kingdom = plan === 0 ? 'M' : kingdomForGuild(guild);
     const traits = arch.traits.slice();
-    if (plan >= 2 || rng.chance(0.4)) traits.push('sex');
+    if (plan >= 1 || rng.chance(0.4)) traits.push('sex');
     for (let k = 0; k < plan; k++) traits.push(KEYSTONES[kingdom][k].id);
     const sp = this.createSpecies({ genus: makeGenus(rng), epithet: makeEpithet(rng), hue: this.pickHue(kingdom), traits, plan, kingdom, guild });
     for (let k = 0; k < 2 + plan; k++) {
