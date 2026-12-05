@@ -42,7 +42,7 @@ export const STAGE_OPEN = 'The planet';
 const MUT_TRAIT = [0.10, 0.12, 0.12, 0.10, 0.10];
 const MAX_FORMS = 128, FORMS_PER_SPECIES = 8, MAX_MINOR = 48;   // what the browser can draw and track at once
 const VAR_EST = 10;               // carriers at which a mutant line counts as established
-const SEX_DRAW = 0.2;             // share of a single cell's new traits that are sexual reproduction, until its line has it
+const SEX_DRAW = 0.35;            // share of a single cell's new traits that are sexual reproduction, until its line has it
 export const MATE_DIFF = 2;       // two sexual parents can differ by this many traits and still have young; past that they are strangers
 const SPEC_POP = 12, SPEC_TIME = 240;   // an established clonal line that has lived beside its parent this long is a species
 // ways of making a living that a free single cell can stumble into, each a single large change in one cell
@@ -1670,6 +1670,9 @@ export class Sim {
     const ks = keystoneFor(sp);
     if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED
       && (!ks.req || ks.req.every(r => have.has(r))) && rng.chance(0.5)) return { id: ks.id };
+    // sex is the door to everything with more than one cell. It is not held back by how many lines a species
+    // is already followed in, and it turns up often: every way of living needs its own sexual line to build bodies
+    if (sp.plan === 0 && !have.has('sex') && rng.chance(SEX_DRAW)) return { id: 'sex' };
     const free = sp.kingdom === 'M' && sp.plan === 0 && sp.guild === 3;
     if (free && rng.chance(0.45)) {
       const opts = FOUNDER.filter(f => {
@@ -1681,9 +1684,6 @@ export class Sim {
       });
       if (opts.length) { const f = rng.weighted(opts, x => x.w); return { id: f.trait, arch: f.arch }; }
     }
-    // sex is the door to everything with more than one cell, so like the changes above it is not held back
-    // by how many lines a species is already followed in
-    if (sp.plan === 0 && !have.has('sex') && rng.chance(SEX_DRAW)) return { id: 'sex' };
     // (a species already followed in as many forms as the browser can afford gets only the changes above)
     if (!room) return null;
     // single cells also pick up genes from their neighbours
