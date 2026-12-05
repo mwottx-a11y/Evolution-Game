@@ -7,7 +7,7 @@ import { MAXA, MAXF } from '../sim/sim.js';
 import { NG, GI } from '../sim/genes.js';
 import { buildBody, PLAN_SCALE, ROOTED_SCALE } from './bodies.js';
 
-const gHUE = GI.hue, gLONG = GI.longevity;
+const gHUE = GI.hue, gLONG = GI.longevity, gSPEED = GI.speed, gARMOR = GI.armor;
 const PITCH = 0.98; // radians above the horizon
 const NSPOT = 18;
 
@@ -483,18 +483,22 @@ export class View {
 
   rec(sp) {
     let rec = this.recs.get(sp.id);
-    if (!rec || rec.geomVersion !== sp.geomVersion) {
-      if (rec) { this.scene.remove(rec.mesh); rec.mesh.geometry.dispose(); }
-      const geo = buildBody(sp);
-      const motion = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 2), 2);
+    const need = sp.pop + 4;
+    if (!rec || rec.geomVersion !== sp.geomVersion || rec.cap < need) {
+      // a form that began as one newborn gets a small buffer, which grows with it
+      const cap = Math.min(this.cap, Math.max(16, 2 ** Math.ceil(Math.log2(need * 1.5))));
+      const reuse = rec && rec.geomVersion === sp.geomVersion;
+      if (rec) { this.scene.remove(rec.mesh); if (!reuse) rec.mesh.geometry.dispose(); rec.mesh.dispose(); }
+      const geo = reuse ? rec.mesh.geometry : buildBody(sp);
+      const motion = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
       geo.setAttribute('aMotion', motion);
       const mat = rec ? rec.mesh.material : this.makeBodyMat(this.theme.rim * (sp.plan < 2 ? 1 : 0.6));
       mat.uniforms.uRim.value = this.theme.rim * (sp.plan < 2 ? 1 : 0.6);
-      const mesh = new THREE.InstancedMesh(geo, mat, this.cap);
+      const mesh = new THREE.InstancedMesh(geo, mat, cap);
       mesh.frustumCulled = false;
       mesh.setColorAt(0, new THREE.Color(1, 1, 1));
       this.scene.add(mesh);
-      rec = { mesh, motion, geomVersion: sp.geomVersion, plan: sp.plan, count: 0 };
+      rec = { mesh, motion, geomVersion: sp.geomVersion, plan: sp.plan, count: 0, cap };
       this.recs.set(sp.id, rec);
     }
     return rec;
@@ -522,6 +526,7 @@ export class View {
       if (s < 0) continue;
       const sp = sim.species[s], rec = this.recs.get(s);
       if (!rec) continue;
+      if (rec.count >= rec.cap) continue;
       const k = rec.count++;
       const x = sim.ax[i], z = sim.ay[i];
       const grow = Math.min(1, 0.5 + 0.5 * sim.aage[i] / (5 + 10 * sim.genes[i * NG + gLONG]));
@@ -533,9 +538,13 @@ export class View {
       if (!rooted && (sp.plan < 3 || y < 0)) y += Math.sin(tNow * 1.3 + seed * 6.28) * 0.12;
       const h = rooted ? seed * 6.283 : sim.ah[i], ch = Math.cos(h) * sc, sh = Math.sin(h) * sc;
       const m = rec.mesh.instanceMatrix.array, o = k * 16;
-      m[o] = ch; m[o + 1] = 0; m[o + 2] = sh; m[o + 3] = 0;
-      m[o + 4] = 0; m[o + 5] = sc; m[o + 6] = 0; m[o + 7] = 0;
-      m[o + 8] = -sh; m[o + 9] = 0; m[o + 10] = ch; m[o + 11] = 0;
+      // no two are quite the same shape: the quick are longer and leaner, the armoured stouter, the long-lived taller
+      const gs = sim.genes[i * NG + gSPEED] - 0.5, ga = sim.genes[i * NG + gARMOR] - 0.2;
+      const len = rooted ? 1 + ga * 0.35 : 1 + gs * 0.55, wid = rooted ? len : 1 - gs * 0.3 + ga * 0.4;
+      const hgt = rooted ? 1 + (sim.genes[i * NG + gLONG] - 0.4) * 0.6 : wid;
+      m[o] = ch * len; m[o + 1] = 0; m[o + 2] = sh * len; m[o + 3] = 0;
+      m[o + 4] = 0; m[o + 5] = sc * hgt; m[o + 6] = 0; m[o + 7] = 0;
+      m[o + 8] = -sh * wid; m[o + 9] = 0; m[o + 10] = ch * wid; m[o + 11] = 0;
       m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
       // colour: species hue, nudged by the individual's own pigment gene
       const e = sim.ae[i] / sim.dmaxE[i];

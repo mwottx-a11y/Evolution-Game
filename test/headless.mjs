@@ -15,7 +15,7 @@ while (sim.time < secs && !sim.over) {
   for (const ev of sim.out) {
     if (ev.t === 'subspecies') her.subs++;
     if (ev.t === 'speciation') { if (ev.fromSub) her.fromSub++; else if (ev.leap) her.leaps++; else her.forms++; }
-    if (ev.t === 'trait') her.traits++;
+    if (ev.t === 'mutant') her.traits++;
     if (ev.t === 'fixed') her.fixed++;
     if (ev.t === 'era') her.eras.push(sim.time | 0);
     if (ev.t === 'kingdom' && ev.first) her.kingdoms.push(ev.k + '@' + (sim.time | 0));
@@ -38,9 +38,9 @@ while (sim.time < secs && !sim.over) {
 }
 const ms = Date.now() - t0;
 const al = sim.aliveSpecies();
-console.log(`RESULT seed=${seed} t=${sim.time.toFixed(0)} age=${sim.eraIdx} over=${sim.over} alive=${sim.alive} species=${al.length} total=${sim.species.length} guilds=${sim.guildPop.join('/')} kingdoms=${['M', 'P', 'F', 'A'].map(k => k + al.filter(s => s.kingdom === k).length).join(' ')} o2=${sim.world.o2.toFixed(2)} | ${(ms / steps).toFixed(3)} ms/step`);
-console.log(`HEREDITY subspecies=${her.subs} speciations: fromSub=${her.fromSub} newForm=${her.forms} newBodyPlan=${her.leaps} traitSweeps=${her.traits} fixed=${her.fixed} ages@${her.eras.join(',')} firsts=${her.kingdoms.join(' ')} plans=${al.map(s => s.kingdom + s.plan).join(' ')}`);
+console.log(`RESULT seed=${seed} t=${sim.time.toFixed(0)} age=${sim.eraIdx} over=${sim.over} alive=${sim.alive} species=${sim.speciesCount()} forms=${al.length} everForms=${sim.species.length} guilds=${sim.guildPop.join('/')} formsByKingdom=${['M', 'P', 'F', 'A'].map(k => k + al.filter(s => s.kingdom === k).length).join(' ')} o2=${sim.world.o2.toFixed(2)} | ${(ms / steps).toFixed(3)} ms/step`);
+console.log(`HEREDITY subspecies=${her.subs} speciations: fromSub=${her.fromSub} newForm=${her.forms} newBodyPlan=${her.leaps} mutantNewborns=${her.traits} fixed=${her.fixed} ages@${her.eras.join(',')} firsts=${her.kingdoms.join(' ')} plans=${al.map(s => s.kingdom + s.plan).join(' ')}`);
 // save/load round trip
 const json = JSON.stringify(sim.serialize());
 const back = Sim.deserialize(JSON.parse(json));
-console.log(`save ${Math.round(json.length / 1024)} KB, restored alive=${back.alive} species=${back.aliveSpecies().length} food=${back.fcount}`);
+console.log(`save ${Math.round(json.length / 1024)} KB, restored alive=${back.alive} species=${back.speciesCount()} forms=${back.aliveSpecies().length} food=${back.fcount}`);

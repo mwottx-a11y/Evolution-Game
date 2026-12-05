@@ -2,10 +2,11 @@
 
 A mobile-first three.js natural selection sandbox. You are not a species and you do not pick mutations. You
 are the planet: you raise land, cut seas, turn the climate and call down disasters, and you watch what
-mutation and selection make of it. Life starts as **one cell in a drop of water**. It divides, its
-descendants bud off new ways of living while the original line carries on, and the view widens from a
-Petri dish to the whole planet as plants, fungi and animals that depend on each other spread over it.
-The only way to lose is for everything to die.
+mutation and selection make of it. Life starts as **one cell in a drop of water**. It divides. Now and
+then **one newborn is slightly different**, and that difference spreads, or dies out, only through that
+newborn's own descendants. The original line carries on beside them, and the view widens from a Petri
+dish to the whole planet as plants, fungi and animals that depend on each other spread over it. The
+only way to lose is for everything to die.
 
 No build step, no dependencies to install: plain ES modules plus a vendored copy of three.js.
 
@@ -30,7 +31,7 @@ The repository root is deployable as-is to GitHub Pages or any static host.
 | **World → Climate** | Eight sliders that push the whole planet slowly: temperature, oxygen, salt and drought, sunlight, toxins, nutrients, sea level, radiation (mutation rate). |
 | **World → Disasters and gifts** | Meteor, eruption, toxic bloom, plague and new arrivals are aimed with a tap; a season of plenty is global. One every 8 seconds. |
 | **Lens** | Maps temperature, toxins, oxygen, salt, ultraviolet, nutrients, dead matter and minerals. Tap an organism first to see its species' tolerance on the scale. |
-| **Find / Life** | Step through the living species; list every species by kingdom with its causes of death, traits, tracked mutations and subspecies. |
+| **Find / Life** | Step through the living species; list every species by kingdom with its causes of death, traits, the variant lines inside it, tracked mutations and subspecies. |
 | **Menu** | Sound, turning the planet's own random disasters off (for cleaner experiments), help. |
 
 Until the view has widened to the whole planet, tools and aimed disasters work only inside the lit circle,
@@ -48,11 +49,12 @@ follows the edge of the dish as it grows. Keys on desktop: space (speed), `s` (s
   widens with time, faster when the dish is crowded, and jumps outward with each new age: *a drop of water,
   a tide pool, a lagoon, a sea, the planet*. Its centre drifts toward the middle of the map as it grows, so
   it never hangs over the edge. Population room, crowding limits and disaster sizes all scale with it.
-- **The first lineage stays.** The founding species never changes: it does not sweep new traits and does not
-  climb a body plan. Novelty leaves it by budding. The first buds found the missing ways of making a
-  living: a few cells take in chloroplasts and become light eaters, a few learn to live on the dead, a few
-  near a vent learn to burn minerals, and, once there are enough grazers to eat, a few become hunters.
-- **Kingdoms.** When a lineage evolves cell adhesion it commits to a kingdom by how it makes its
+- **The first lineage stays.** The original form never changes. Anything new is a descendant that was
+  born different; the unchanged cells go on dividing beside it.
+- **New ways of living start in one cell.** A free-living grazer cell can be born with chloroplasts (it
+  eats light), with enzymes for rot, with the chemistry to burn vent minerals (only near a vent), or
+  with the means to engulf its neighbours. Whether that one cell leaves a lineage is up to the world.
+- **Kingdoms.** A cell line whose newborn has cell adhesion commits to a kingdom by how it makes its
   living: light eaters become **plants**, rot eaters **fungi**, grazers and hunters **animals**. Rock eaters
   stay microbes. Each kingdom has its own ladder of four body plans (for example alga → seaweed → land
   plant → seed plant) and its own traits; from the second plan up, plants and fungi are rooted.
@@ -63,46 +65,97 @@ follows the edge of the dish as it grows. Keys on desktop: space (speed), `s` (s
 - **Variation.** 24 heritable genes per organism, about 120 traits across the kingdoms, six body forms for
   every kingdom and body plan, per-species colour, and trait-driven parts on top.
 - **Speciation happens three ways, none on a timer.** (1) *Isolation*: a barrier or distance splits a
-  population, the halves drift, a subspecies is named, and past a threshold it is a species. (2) *Novelty*:
-  the carriers of a newly arisen trait bud off beside the parent form. (3) *Ecology*: members of one species
-  that have come to live in different ways (drifting absorbers versus swimmers) separate.
+  population, the halves drift, a subspecies is named, and past a threshold it is a species. (2) *Descent*:
+  a line that began in one differently-born individual becomes a species once it is established and no
+  longer the same kind of thing as its parent (see below). (3) *Ecology*: members of one species that have
+  come to live in different ways (drifting absorbers versus swimmers) separate.
 
 ## The heredity model, and what it borrows
 
-Numbers live in `MUT`, `FIX_FRAC`, `SUB_*` and `SPLIT_*` at the top of `src/sim/sim.js`.
+Numbers live in `MUT`, `MUT_TRAIT`, `VAR_EST`, `SPEC_*`, `FIX_FRAC`, `SUB_*` and `SPLIT_*` at the top of
+`src/sim/sim.js`.
+
+**Every change starts in one newborn.** There are two kinds of heritable change:
 
 | | Clonal | Sexual |
 |---|---|---|
 | Small copying error, per gene per birth | 20 %, σ 0.055 | 50 %, σ 0.07 |
-| Large tracked mutation, per birth | 6 % | 24 % |
+| Large tracked gene mutation, per birth | 6 % | 24 % |
+| A new discrete trait, per birth | 10–12 % by body plan, less as the tracking budget fills | twice that |
 | Genes inherited from | one parent | either parent, gene by gene |
+| Trait set inherited from | the parent | one parent or the other, whole |
 
-- **Fixation is measured, not scripted.** A tracked mutation counts as fixed when 95 % of a species carries
-  it. In test runs of the previous version 1–3 % of them got there and the rest were lost, usually within
-  a few generations (not re-measured for this version). That is close to the textbook expectation for populations of 30–100: a new neutral mutation fixes with
-  probability 1/N (1/2N in diploids), a beneficial one with roughly 2s
-  ([Kimura 1962](https://www.zoology.ubc.ca/~mmosmond/let/pdfs/Kimura_1962.pdf),
-  [overview](https://en.wikipedia.org/wiki/Fixation_(population_genetics))). The Life sheet shows the
-  running count of arisen / lost / spreading / fixed for every species.
-- **Fixation is slow, as it should be.** Theory puts a neutral mutation's road to fixation at about 4Ne
-  generations. A generation here is roughly half a minute, so most fixations you see are either strongly
-  selected or follow a population crash. Expect one every several minutes, not every few seconds.
-- **The mutation-rate gap is real but compressed.** DNA microbes make about 0.003 mutations per genome per
-  replication ([Drake's rule](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=106788)). Per base
-  pair, vertebrates run [roughly 100× higher per generation](https://pmc.ncbi.nlm.nih.gov/articles/PMC2910838)
-  than prokaryotes, and with far larger genomes a human child carries dozens of new mutations. The game
-  uses 4×, because the real gap would turn the simulation to noise.
-- **A caveat on cause.** In nature sex does not itself raise the mutation rate; bigger genomes and more
-  germline cell divisions do. What sex contributes is recombination, which lets good mutations from
-  different parents combine and shed bad ones
-  ([McDonald, Rice & Desai 2016](https://www.nature.com/articles/nature17143)). The game models both and
-  ties them to one trait for the sake of a clear effect.
+The 24 genes are continuous, so most variation is the quiet kind: each child is a slightly inexact copy,
+and each individual is drawn with its own proportions (faster bodies longer and slimmer, armoured ones
+broader, long-lived plants taller). Discrete traits (about 120, from barbed pili to seeds) work like
+this:
+
+1. **One newborn has it.** The draw is random with respect to what the newborn needs. Nothing checks
+   whether the trait would help. A lone carrier gets a spark on the map and, the first few times, a note.
+2. **It spreads only by descent.** The carrier's children inherit it. The Life sheet lists each species'
+   variant lines ("plain", "with budding", …) with their head counts. Most lines end with the first
+   carrier or its children.
+3. **Established** at 10 living carriers. Before that it is marked *new*.
+4. **Fixed** when 95 % of the species carries it.
+5. **A species of its own** when the line is established and (a) is no longer the same kind of thing as
+   its parent form, meaning a different body plan, kingdom or way of making a living, or (b) reproduces
+   clonally and has lived beside its parent for four minutes. Sexual lines of the same body plan keep
+   interbreeding and stay one species; their traits spread or vanish inside it.
+
+What this borrows from, and where it departs:
+
+- **Mutations arise in single individuals, at random with respect to need.** The fluctuation test showed
+  resistance mutations in bacteria arise before the selective agent is applied, not in response to it
+  ([Luria & Delbrück 1943, as reviewed in *Genetics*](https://pmc.ncbi.nlm.nih.gov/articles/PMC11495157/)). The game used to
+  conjure a whole founding population with a new trait when a way of life was empty; that is gone, along
+  with every other rule that looked at what the world lacked before deciding what to mutate.
+- **Most new mutations are lost, even good ones.** A single carrier can die before breeding whatever it
+  carries; a beneficial mutation survives that lottery with probability of roughly 2s
+  ([Haldane 1927, lecture notes](https://www.zoology.ubc.ca/~bio301/Bio301/Lectures/Lecture24/Overheads.html)),
+  a neutral one with 1/N ([Kimura 1962](https://www.zoology.ubc.ca/~mmosmond/let/pdfs/Kimura_1962.pdf)).
+  Here about three in four new trait lines vanish (measured below), and the Statistics panel counts them.
+- **Big steps can be single mutations, but they need the ground prepared.** In Lenski's long-term
+  experiment, growth on citrate appeared in one of twelve populations after about 31,500 generations, and
+  replays showed it depended on earlier "potentiating" mutations
+  ([Blount, Borland & Lenski 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2430337)). The game's
+  equivalent is crude: a new body plan can be drawn only by a line that already carries a trait of its
+  current plan and has spent a minimum time there.
+- **Multicellularity really can start with one mutation.** In Ratcliff's yeast experiments, clusters
+  evolved in all ten populations within 60 daily transfers, and disrupting one regulator (*ACE2*) is
+  enough to leave daughter cells attached to their mothers
+  ([Ratcliff et al. 2015](https://www.nature.com/articles/ncomms7102);
+  [a later account](https://www.quantamagazine.org/single-cells-evolve-large-multicellular-forms-in-just-two-years-20210922/)).
+  That is the licence for "cell adhesion" arriving in one newborn.
+- **Selection on continuous traits is fast and measurable.** On Daphne Major, droughts shifted beak
+  size in the medium ground finch within a generation, by who survived
+  ([Grant & Grant 2006](https://eeb.tamu.edu/wp-content/uploads/sites/141/2015/01/Science-2006-Grant-224-6.pdf)).
+  Gene values here shift the same way: by who survives, with no trait event at all.
+- **Complex organs come by many small steps**
+  ([Nilsson & Pelger 1994](https://lup.lub.lu.se/record/1728468) put a camera eye at about 364,000
+  generations of 1 % changes; [summary](https://www.britannica.com/science/photoreception/Evolution-of-eyes)). **This is where the game departs most from life.** "Eyespot" or "veins and roots" arrive
+  whole in one birth because the game has a catalogue of traits, not a genome. Read each trait as the
+  last step of a history the game does not show.
+- **Acquiring a way of life in one step has real precedent**, but not as a point mutation: chloroplasts
+  came from engulfed cells that were kept (textbook endosymbiosis; not looked up for this version). The
+  game's "born with chloroplasts" compresses that into one birth and moves that one cell's genes 85 % of
+  the way to a light eater's.
+- **The mutation-rate gap between microbes and animals is real but compressed.** DNA microbes make about
+  0.003 mutations per genome per replication ([Drake's rule](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=106788)).
+  Per base pair, vertebrates run [roughly 100× higher per generation](https://pmc.ncbi.nlm.nih.gov/articles/PMC2910838).
+  The game uses 2–4×.
+- **A caveat on sex.** In nature sex does not itself raise the mutation rate; bigger genomes and more
+  germline divisions do. What sex contributes is recombination, which lets good mutations from different
+  parents combine ([McDonald, Rice & Desai 2016](https://www.nature.com/articles/nature17143)). The game
+  ties both to one trait. Its recombination is also only half real: genes mix gene by gene, but a child
+  takes its *set of discrete traits* whole from one parent, so two traits that arose in different lines
+  cannot be combined by a cross. Sex is optional here (a sexual organism with no partner still divides),
+  as it is in many microbes and plants.
 - **Subspecies use an FST-style index**: the share of all gene variation that lies between two groups
-  rather than within them. Two groups are candidates when a barrier separates them (they live in different
-  bodies of water or on different landmasses, found by flood fill) or when they form two clearly separate
-  clusters. A candidate is named a subspecies at 0.25 (Wright's threshold for "very great" differentiation)
-  and becomes a species at 0.45 plus a minimum gene gap. Both thresholds are halved when a physical
-  barrier is what separates the groups, since the barrier already stops them breeding.
+  rather than within them. Two groups are candidates when a barrier separates them (different bodies of
+  water or landmasses, found by flood fill) or when they form two clearly separate clusters. A candidate
+  is named a subspecies at 0.25 (Wright's threshold for "very great" differentiation) and becomes a species
+  at 0.45 plus a minimum gene gap. Both thresholds are halved when a physical barrier separates the
+  groups.
 
 ## Layout
 
@@ -127,7 +180,7 @@ The simulation knows nothing about rendering; `main.js` steps it and drains its 
 ## Headless tools
 
 ```sh
-node test/headless.mjs <seed> <seconds> [q]   # untouched world: population classes, ages, kingdoms, save round-trip
+node test/headless.mjs <seed> <seconds> [q]   # untouched world: population classes, ages, species and variant lines, save round-trip
 node test/diag.mjs     <seed> <seconds> [every]   # per-species energy, upkeep, stress and causes of death
 node test/split.mjs    <seed> <warmup> <after>    # raise a ridge through the largest aquatic species vs. a control
 ```
@@ -137,80 +190,100 @@ node test/split.mjs    <seed> <warmup> <after>    # raise a ridge through the la
 Everything below is from this version of the code. "Untouched" means no player input, natural disasters on.
 
 - **Twelve untouched worlds, 40 minutes each (seeds 1, 2, 3, 5, 7, 8, 11, 13, 17, 19, 23, 29).** All twelve
-  were alive at the end with 1,140–1,240 organisms. Plants, fungi and animals were alive in all twelve, and
-  so was the founding lineage (without the dormancy rule below it died out in 8 of 12).
-  **Land:** every world ended with plants on land (151–336) and animals on land (61–189); eleven had fungi
-  on land (49–69) and one had none. The first land plants appeared after 10–29 minutes.
-  **Pace:** the second age came at 2–5 minutes, the third at 6–24, the fourth at 10–29, the last at 14–32.
-  The view reached the whole planet at 14–32 minutes. **Hunters** were present 29–78 % of the time after
-  the first seven minutes.
-- **The first five minutes of 100 worlds (seeds 1–100).** None died, none fell below six organisms after the
-  first half minute, and light eaters budded off at about 39 seconds in every one. 16 cells by about 31 s.
-- **Dividing a population (`test/split.mjs`, seeds 3, 5, 7, 13, ridge raised at 15 minutes).** No effect
-  detected in this version. With a ridge, two of four target species produced a new species by isolation
-  within ten minutes; without one, three of four did. Populations now cluster and split by distance on
-  their own often enough to hide whatever the ridge adds. The previous version separated ridge from
-  control cleanly on four seeds; that result does not carry over.
-- **In a browser.** Headless Chromium at phone size (390×844 and an emulated iPhone 13): the single-cell
-  start, the widening dish, the camera following it, tools refused outside the dish and working inside,
-  the climate panel, Life, save and resume, and a world stepped to 30 minutes (planet open, land green)
-  all ran with no console errors. It has **not** been run on a physical phone, and nobody has played a
-  full session by hand.
-- **Not measured.** How often a world dies on its own over hours; fixation and subspecies counts for this
-  version; whether plants measurably suffer when decomposers are removed; the effect of each climate
-  slider; frame rate on real devices.
+  were alive at the end with 858–1,231 organisms; plants, fungi and animals were alive in all twelve, and
+  so was the original, unchanged cell line.
+  **Heredity:** each world saw 408–574 newborns with a new trait. 72–78 % of those lines died out without
+  ever reaching ten carriers, 71–119 became established, 9–20 traits went on to be fixed in their species,
+  and 24–39 species existed at one time or another.
+  **Land:** every world ended with plants on land (115–203); the first appeared after 12–39 minutes. Five
+  had fungi on land and **only two had animals on land**.
+  **Pace:** the second age came at 5–14 minutes, the third at 10–26, the fourth at 12–36, and the last in
+  five worlds of twelve (25–37 minutes). The view reached the whole planet at 17–38 minutes. **Hunters**
+  were present 57–100 % of the time after the first seven minutes.
+- **Pace varies a great deal by world.** Twelve more worlds (seeds 101–112) checked at 15 minutes: one was
+  still single cells only, five were in the second age, three in the third, two in the fourth and one
+  had reached the last.
+- **This is slower than the version before it**, which conjured founding populations where a way of life
+  was missing: there the last age arrived in every world by 32 minutes and all twelve had land animals.
+  That difference is the cost of starting every change in one individual.
+- **The first five minutes of 100 worlds (seeds 1–100).** None died and none fell below six organisms after
+  the first half minute. 16 cells by about 32 s. Light eaters were established by five minutes in 77
+  worlds; in the other 23 the dish was still all grazers living on soup.
+- **Dividing a population (`test/split.mjs`).** Not rerun for this version. In the previous one a ridge had
+  no detectable effect on speciation (two of four ridged species split within ten minutes, three of four
+  controls did).
+- **In a browser.** Headless Chromium at phone size (390×844 and an emulated iPhone 13): the first mutant
+  newborn and its note, the Variations list in the Life sheet, the tool buttons, a world stepped to 23
+  minutes (23 species in 57 variant lines), and save and resume all ran with no console errors. It has
+  **not** been run on a physical phone, and nobody has played a full session by hand.
+- **Not measured.** How often a world dies on its own over hours; whether sex pays in this version; whether
+  plants measurably suffer when decomposers are removed; the effect of each climate slider; frame rate on
+  real devices.
 
 ## Hands on the scale
 
 This is a simulation with thumbs on it. The ones that matter:
 
-- **Population room is capped by way of life**, separately in water and on land (producers, decomposers,
-  movers). Without caps the browser cannot keep up; with them, carrying capacity is partly a constant
-  rather than purely an outcome.
-- **A primordial soup** of free food trickles in, in proportion to the size of the dish. Only single cells
-  can eat it. It thins to 30 % as producers become established and never stops entirely, which is what
-  the founding lineage lives on.
-- **The founding lineage is protected.** Its last six cells do not die of hunger, age or bad conditions:
-  they go dormant and drift to somewhere they can live. Only being eaten or caught in a meteor or eruption
-  kills them, and hunters ignore a species that rare. It may also keep breeding up to 50 cells when the
-  water is otherwise full, and it is a little hardier than its genes say. This is there because "some of
-  the original stays as it is" was a design goal, not because selection delivers it.
-- **Empty ways of living are founded on purpose.** While there are no light eaters, rot eaters, rock eaters
-  or hunters, the next bud from a single-celled grazer lineage founds that guild (genes moved 85 % of the
-  way toward it), with a four-minute cooldown per guild. Selection decides whether they last.
-- **The land pulls.** While nothing of a kingdom lives on land, a species of that kingdom that could take a
-  land-enabling body plan gets it at half the usual wait, and seeds are dropped on the best of a few
-  nearby sites rather than at random.
-- **Rare species have room.** A species under 24 members (50 for single cells) may breed even when its
+- **Traits come from a catalogue, and the draw is weighted.** Mutation never looks at what the world or the
+  newborn needs, but the menu is not flat: a line eligible for its next body plan draws that half the
+  time, a free-living grazer cell draws one of the four new ways of living 45 % of the time, sex and
+  top-tier traits are several times likelier than their neighbours, and single cells sometimes copy a
+  trait from another species (gene transfer, 15 %).
+- **A simulated cell stands for a multitude.** With a thousand organisms instead of trillions, realistic
+  per-birth rates would show nothing in a lifetime, so about one birth in ten carries a new trait.
+- **Only so many lines can be followed.** At most 128 variant lines exist at once (48 not yet established,
+  8 per species); trait mutation thins out as that fills. New body plans and ways of living are exempt
+  from the per-species limit.
+- **At most 16 species**, plus 8 more for lines that are a different kind of thing from their parent. Worlds
+  sit at that ceiling of 24 from about the twentieth minute, so late on a new species usually has to wait
+  for an old one to die.
+- **Cell adhesion is made worth having** (cheaper upkeep, longer life, more reserves). Without that, no
+  colonial newborn ever left a lineage in testing.
+- **A newborn with a new way of living gets its genes moved** 85 % of the way to that way of life, and the
+  mineral-burning change is only drawn near a vent, where it is not an instant death.
+- **Competition is with your own kind of living.** Crowding counts only neighbours of the same body plan
+  and the same trade, and only fellow absorbers shade a light eater. A hunter born into a species of
+  grazers may eat them.
+- **Refuges.** Hunters ignore rare species (fewer than six members, more in a full-sized world) and anything
+  two body plans smaller than themselves; browsers ignore a rooted line with fewer than eight members,
+  which is what lets a first plant survive being a seedling. Hunters breed only with enough moving prey in
+  sight, and eat things that do not move only when starving.
+- **Rare species have room.** A species under 24 members (30 for single cells) may breed even when its
   class is at its population cap, up to 15 % over.
+- **The original line is protected.** Its last six cells do not die of hunger, age or bad conditions: they
+  go dormant and drift to somewhere they can live. Only being eaten or caught in a meteor or eruption kills
+  them, hunters leave it alone when it is rare whatever its offshoots are doing, and it may always breed
+  when under 30 cells. This is there because "some of the original stays as it is" was a design goal, not
+  because selection delivers it.
+- **Population room is capped by way of life**, separately in water and on land (producers, decomposers,
+  movers). Without caps the browser cannot keep up; with them, carrying capacity is partly a constant.
+- **A primordial soup** of free food trickles in, in proportion to the size of the dish. Only single cells
+  can eat it. It thins to 30 % as producers become established and never stops entirely.
 - **The dish scales the rules.** Population caps, crowding limits and disaster radii shrink with the dish,
   and the planet sends no disasters of its own until the dish is 20 units across (about three minutes).
 - **The cradle is chosen.** The first cell is placed in the largest sea, in lit, temperate, fertile water
   with a shore and a vent within reach.
-- **Empty niches pull.** Later, when a species buds by novelty and nothing is hunting (or nothing is rotting
-  the dead, or nothing is grazing), the founders' genes are pushed toward that way of life 60 % of the
-  time.
-- **Refuges.** Hunters ignore rare species (fewer than six members, more in a full-sized world) and anything
-  two body plans smaller than themselves; browsers ignore rooted species with fewer than eight. Hunters
-  breed only with enough moving prey in sight, and eat things that do not move only when starving.
-- **Trait arrival is a lottery, not point mutation.** Gene values mutate and recombine per birth; discrete
-  traits arrive on a per-species clock that births speed up.
-- **At most 16 species** at once, and four per guild and kingdom for novelty buds.
 - **Weathering returns nutrients slowly without decomposers**, so losing every decomposer starves producers
   gradually rather than at once.
 - **The planet throws its own disasters** unless you turn them off in the menu.
 
+Removed in this version: founding populations for empty ways of life, the "land pull" that hurried
+land-enabling body plans, the gene shove toward empty niches, the per-species trait clock, and trait
+sweeps that gave a whole species a trait at once.
+
 ## Known rough edges
 
-- **Pace varies a lot by world.** The last age arrives anywhere from 14 to 32 minutes at 1×; the slowest
-  worlds spend 20 minutes as colonies. The speed button goes to 4×.
+- **It is slow at 1×.** Expect the first colonies after 5–14 minutes, the first land plants after 12–39,
+  and land animals only sometimes within 40. The speed button goes to 4×.
+- **Some worlds wait a long time for light eaters.** In about a quarter there are none at five minutes,
+  because the one cell that had chloroplasts died, and the next has to be born.
+- **Whole organs still arrive in one birth.** See the heredity section; a trait is the last step of a
+  history the game does not show.
+- **Sex only half recombines.** Genes mix; the set of discrete traits comes whole from one parent.
+- **The species count pins at 24** late in a run.
 - **The close-up is brief.** The camera frames everything alive, so it pulls back within seconds of the
   first division as the two cells swim apart.
-- **Hunters come and go.** Predator species arise, boom and die out; they are absent for a quarter to
-  two thirds of a run.
-- **A ridge has no measurable effect on speciation in this version** (see above). The tool works and the
-  barrier is real; the experiment it was built for is drowned out by splitting that happens anyway.
-- **The benefit of sex is only partly demonstrated.** More mutations and more variation were measured in an
-  earlier version of the model; the comparison has not been rerun.
+- **A ridge had no measurable effect on speciation in the previous version**, and that has not been
+  retested.
 - **Performance is untested on real phones.** It has only been run in headless Chromium with software GL.
-  The renderer drops pixel ratio when frames run long, but treat low-end devices as unverified.
+  Each variant line is its own draw call (57 at 23 minutes in the test above), which is more than before.

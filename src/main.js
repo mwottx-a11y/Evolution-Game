@@ -4,6 +4,7 @@ import { Sim } from './sim/sim.js';
 import { hashStr } from './sim/rng.js';
 import { HALF } from './sim/world.js';
 import { EVENT_BY_ID } from './sim/events.js';
+import { TRAIT_BY_ID } from './sim/traits.js';
 import { View, LENSES } from './render/view.js';
 import { UI, randomSeed, mutName, mutAmt, describe, KINGDOM } from './ui.js';
 import { Sound } from './audio.js';
@@ -84,7 +85,7 @@ const game = {
 
   enter() {
     this.demo = false; this.playing = true; this.modal = 0; this.speed = 1; this.lens = 0; this.hints = [];
-    this.tool = null; this.strike = null; this.shapeOpen = false; this.worldOpen = false; this.findIdx = 0;
+    this.tool = null; this.strike = null; this.shapeOpen = false; this.worldOpen = false; this.findIdx = 0; this.toldMutant = this.sim.time > 1; this.toldAt = {}; this.toldSex = false;
     this.view.setSim(this.sim);
     this.view.setLens(0);
     this.view.brush = null;
@@ -93,7 +94,7 @@ const game = {
     this.ui.setMode();
     this.view.frameScope();
     if (this.sim.scope.open) {
-      const top = this.sim.aliveSpecies().sort((a, b) => b.pop - a.pop)[0];
+      const top = this.sim.kinds().sort((a, b) => b.spop - a.spop)[0];
       if (top) this.lookAt(top, true);
     }
   },
@@ -158,12 +159,12 @@ const game = {
   findNext() {
     const sim = this.sim;
     if (!sim) return;
-    const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
+    const alive = sim.kinds().sort((a, b) => b.spop - a.spop);
     if (!alive.length) return;
     const sp = alive[this.findIdx++ % alive.length];
     const i = this.lookAt(sp, false);
     if (i >= 0 && !this.tool && !this.strike) { this.view.selected = sim.aid[i]; this.view.selIndex = i; }
-    this.ui.toast({ kind: 'info', title: `${sp.genus} ${sp.epithet}`, text: `${describe(sp)} · ${sp.pop} alive` }, 2600);
+    this.ui.toast({ kind: 'info', title: `${sp.genus} ${sp.epithet}`, text: `${describe(sp)} · ${sp.spop} alive${sp.forms.length > 1 ? ' in ' + sp.forms.length + ' forms' : ''}` }, 2600);
     this.ui.refresh();
     this.sound.play('tap');
   },
@@ -189,16 +190,17 @@ const game = {
           this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
           let html, title = 'A new species', prio = 1;
           const FOUND = {
-            0: ['The first light eaters', 'have taken in green lodgers and live on sunlight. What they shed will feed the rest, and the oxygen they give off will change the air.'],
-            1: ['The first rock eaters', 'have learned to burn the minerals pouring from a vent.'],
-            2: ['The first rot eaters', 'digest the dead from the outside in, and give back the nutrients that light eaters are built from.'],
-            4: ['The first hunters', 'have started wrapping themselves around their neighbours and digesting them.'],
+            0: ['Light eaters', 'carry green lodgers and live on sunlight. What they shed feeds the rest, and the oxygen they give off will change the air.'],
+            1: ['Rock eaters', 'burn the minerals pouring from a vent.'],
+            2: ['Rot eaters', 'digest the dead from the outside in, and give back the nutrients that light eaters are built from.'],
+            4: ['Hunters', 'wrap themselves around their neighbours and digest them.'],
           }[ev.found];
-          if (FOUND) { title = FOUND[0]; prio = 2; html = `A few of ${name(ev.parent)} ${FOUND[1]} They are ${name(ev.child)} now. The rest carry on as they were.`; }
+          const n = sim.species[child.sid].spop;
+          if (FOUND && ev.one) { title = FOUND[0]; prio = 2; html = `One ${name(ev.parent)} cell was born different. Its ${n} descendants ${FOUND[1]} They keep to themselves now, a species of their own: ${name(ev.child)}. The rest carry on as they were.`; }
           else if (ev.fromSub) { title = 'Isolation made a species'; prio = 2; html = `The subspecies <em>${ev.fromSub}</em> of ${name(ev.parent)} lived apart too long to mix back. It is ${name(ev.child)} now.`; }
           else if (ev.niche) html = `Part of ${name(ev.parent)} took up another way of living and no longer breeds with the rest: ${name(ev.child)}, ${describe(child)}.`;
-          else if (ev.leap) { prio = 2; html = `${name(ev.child)} has budded from ${name(ev.parent)} with a new kind of body: ${ev.trait.toLowerCase()}.`; }
-          else html = `${name(ev.child)} has budded from ${name(ev.parent)}, carrying ${ev.trait.toLowerCase()}.`;
+          else if (ev.leap) { prio = 2; title = 'A new kind of body'; html = `One newborn ${name(ev.parent)} had ${ev.trait.toLowerCase()}. Its ${n} descendants are their own species now: ${name(ev.child)}, ${describe(child)}.`; }
+          else html = `The line that began with one ${name(ev.parent)} born with ${ev.trait.toLowerCase()} has kept to itself long enough to count as a species: ${name(ev.child)}, ${n} strong.`;
           ui.toast({ kind: 'info', title, html, x: ev.x, y: ev.y }, 7000, prio);
           if (prio === 2) this.sound.play('speciate');
           break;
@@ -210,9 +212,29 @@ const game = {
           if (what) { ui.toast({ kind: 'good', title: what[0], html: `${name(ev.sp)}. ${what[1]}`, x: sp.cx, y: sp.cy }, 9000); this.sound.play('good'); }
           break;
         }
-        case 'trait': {
-          const sp = sim.species[ev.sp];
-          if (sp.pop >= 25) ui.toast({ kind: 'info', title: ev.borrowed ? 'A borrowed gene' : 'A trait sweeps a species', html: `${name(ev.sp)} ${ev.borrowed ? 'picked up' : 'now carries'} ${ev.name.toLowerCase()}.` }, 4500, 0);
+        case 'mutant': {
+          // one newborn, slightly different. Most of these are never heard of again, so only the telling ones are announced
+          this.view.fx({ k: 'mutant', x: ev.x, y: ev.y, sp: ev.sp });
+          const t = TRAIT_BY_ID[ev.trait];
+          // (the same step is often taken by several newborns before one of them leaves a lineage: say it once in a while)
+          const fresh = sim.time - (this.toldAt[ev.trait] ?? -1e9) > 300;
+          const tell = !this.toldMutant || (fresh && ((ev.arch >= 0 && sim.guildPop[ev.arch] < 3) || (ev.leap && sim.species[ev.sp].plan > sim.eraIdx))) || (ev.trait === 'sex' && !this.toldSex);
+          if (!t || !tell) break;
+          this.toldAt[ev.trait] = sim.time;
+          if (ev.trait === 'sex') this.toldSex = true;
+          const first = !this.toldMutant; this.toldMutant = true;
+          ui.toast({ kind: 'info', title: first ? 'One newborn is different' : 'A newborn with something new',
+            html: `A single ${name(ev.parent)} was born with <em>${t.name.toLowerCase()}</em>. ${t.desc} ${first ? 'Nothing chose this. If it leaves young they will have it too, and that is the only way it can spread. Most such lines die out.' : 'It is one among ' + sim.species[sim.species[ev.sp].sid].spop + '.'}`, x: ev.x, y: ev.y }, first ? 10000 : 6500, first ? 2 : 1);
+          break;
+        }
+        case 'spreading': {
+          const sp = sim.species[ev.sp], t = TRAIT_BY_ID[ev.trait];
+          if (t && ev.of >= 16) ui.toast({ kind: 'info', title: 'A variation is spreading', html: `<em>${t.name}</em> began in one newborn ${name(ev.sp)}. ${ev.n} of ${ev.of} carry it now, all of them its descendants.`, x: sp.cx, y: sp.cy }, 5500, 0);
+          break;
+        }
+        case 'traitfixed': {
+          const sp = sim.species[ev.sp], t = TRAIT_BY_ID[ev.trait];
+          if (t) { ui.toast({ kind: 'good', title: 'A species has changed', html: `Every ${name(ev.sp)} now has <em>${t.name.toLowerCase()}</em>. It began in one newborn; the ones without it left fewer young, until there were none.`, x: sp.cx, y: sp.cy }, 7000, 1); this.sound.play('good'); }
           break;
         }
         case 'sweep': {

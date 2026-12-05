@@ -32,7 +32,7 @@ export const TRAITS = [
   T('vacuole', 'Gas vacuoles', 0, 'move', 1, 'Buoyancy bubbles let the cell hold any depth.', { habTol: 0.18 }),
   T('quorum', 'Quorum sensing', 0, 'mind', 2, 'Chemical gossip lets a crowd act as one.', { herd: 0.5, sense: 1.1 }, MA),
   T('fission', 'Rapid fission', 0, 'repro', 1, 'Divides at the first opportunity.', { repro: 1.3 }),
-  T('sex', 'Sexual reproduction', 0, 'repro', 2, 'Two parents shuffle their genes into every child. Partners take finding, and the young come slower. What it buys is change.', { sexual: true, repro: 0.88 }),
+  T('sex', 'Sexual reproduction', 0, 'repro', 2, 'Two parents shuffle their genes into every child when a partner is near, and it buds alone when none is. Shuffled young are harder for a sickness to learn.', { sexual: true, immune: 0.12 }),
 
   // ── Tier 1: colonies ───────────────────────────────────────────────────
   T('specialised', 'Specialised cells', 1, 'body', 2, 'Some cells feed, some defend, some breed.', { upkeep: 0.88, energy: 1.2 }),
@@ -149,7 +149,7 @@ export const TRAITS = [
 
 // Keystones change the body plan. The first lineage to take each one opens a new age for the planet.
 // Plants, fungi and animals share the first and then climb their own ladders.
-const ADHESION = T('adhesion', 'Cell adhesion', 0, 'keystone', 3, 'Daughter cells stop drifting apart. A body begins.', { energy: 1.25, defense: 0.05 }, { plan: 1 });
+const ADHESION = T('adhesion', 'Cell adhesion', 0, 'keystone', 3, 'Daughter cells stop drifting apart. A body begins: too big to swallow, and cheaper to run for its size.', { energy: 1.25, defense: 0.05, upkeep: 0.85, life: 1.15 }, { plan: 1 });
 export const KEYSTONES = {
   A: [ADHESION,
     T('bilateral', 'Head and nerve cord', 1, 'keystone', 3, 'A front, a back, and a knot of nerves deciding where to go.', { sense: 1.2, speed: 1.15, think: 0.85 }, { plan: 2, req: ['sex'] }),
@@ -169,7 +169,7 @@ export const TRAIT_BY_ID = {};
 for (const t of TRAITS) TRAIT_BY_ID[t.id] = t;
 for (const k in KEYSTONES) for (const t of KEYSTONES[k]) TRAIT_BY_ID[t.id] = t;
 
-export const KEYSTONE_NEED = 2; // traits of a lineage's current tier before its keystone can arise
+export const KEYSTONE_NEED = 1; // traits of a lineage's current tier before its keystone can arise
 
 // The next rung for a lineage. A microbe's kingdom is settled by how it makes its living (guild:
 // 0 light, 1 minerals, 2 decay, 3 grazing, 4 hunting); mineral eaters stay microbes.

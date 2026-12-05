@@ -176,15 +176,15 @@ export class UI {
     $('season').title = s > 0.3 ? 'Warm season' : s < -0.3 ? 'Cold season' : 'Mild season';
     $('scale').textContent = sim.stageName();
 
-    const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
+    const alive = sim.kinds().sort((a, b) => b.spop - a.spop);
     const bar = $('censusBar');
     while (bar.children.length > alive.length) bar.lastChild.remove();
     while (bar.children.length < alive.length) bar.appendChild(document.createElement('i'));
-    alive.forEach((sp, i) => { bar.children[i].style.flexGrow = Math.max(1, sp.pop); bar.children[i].style.background = speciesCss(sp); });
+    alive.forEach((sp, i) => { bar.children[i].style.flexGrow = Math.max(1, sp.spop); bar.children[i].style.background = speciesCss(sp); });
     $('plName').textContent = alive.length === 1 ? '1 species' : alive.length + ' species';
     $('plStat').textContent = `${fmt(sim.alive)} alive · oxygen ${Math.round(w.o2 * 100)}%`;
     const byK = { P: 0, F: 0, A: 0, M: 0 };
-    for (const sp of alive) byK[sp.kingdom] += sp.pop;
+    for (const sp of alive) for (const f of sp.forms) byK[f.kingdom] += f.pop;
     const gp = sim.guildPop;
     const parts = [];
     for (const k of ['P', 'F', 'A', 'M']) if (byK[k] > 0) parts.push(`<span>${KINGDOM[k].toLowerCase()} <b>${fmt(byK[k])}</b></span>`);
@@ -269,7 +269,7 @@ export class UI {
     let carried = 0;
     for (let k = 0; k < GENES.length; k++) if (sim.atag[i * GENES.length + k]) carried++;
     el.innerHTML = `<div class="inspect-head"><em style="color:${subCss(sp, sim.asub[i])}">${esc(sp.genus)} ${esc(sp.epithet)}${esc(subName)}</em><span class="inspect-meta">gen ${sim.agen[i]}</span></div>
-      <div class="inspect-meta">${esc(describe(sp))} · ${sp.pop} alive · ${state}</div>
+      <div class="inspect-meta">${esc(describe(sp))} · ${sim.species[sp.sid].spop} alive · ${state}</div>${this.variantLine(sp, sim)}
       <div class="inspect-meta">${sp.mods.sexual ? 'Born of two parents' : 'A clone of its parent'}${carried ? ` · carries ${carried} tracked ${carried === 1 ? 'mutation' : 'mutations'}` : ''}</div>
       <div class="meter" title="Energy"><i style="width:${Math.round(e * 100)}%;background:${e < 0.25 ? 'var(--coral)' : 'var(--glow)'}"></i></div>
       <div class="gene-rows">${rows}</div>`;
@@ -337,14 +337,14 @@ export class UI {
       for (const el of box.querySelectorAll('.sp[data-id]')) {
         const sp = sim.species[+el.dataset.id];
         if (sp.extinctAt >= 0) continue;
-        el.querySelector('.sp-n').textContent = sp.pop;
+        el.querySelector('.sp-n').textContent = sim.species[sp.sid].spop;
         spark(el.querySelector('canvas'), sp.hist, speciesCss(sp));
       }
       return;
     }
     box.innerHTML = '';
-    const alive = sim.aliveSpecies().sort((a, b) => b.pop - a.pop);
-    const dead = sim.species.filter(s => s.extinctAt >= 0).sort((a, b) => b.extinctAt - a.extinctAt).slice(0, 12);
+    const alive = sim.kinds().sort((a, b) => b.spop - a.spop);
+    const dead = sim.species.filter(s => s.extinctAt >= 0 && s.last).sort((a, b) => b.extinctAt - a.extinctAt).slice(0, 12);
     const groups = ['P', 'F', 'A', 'M'].map(k => [k, alive.filter(s => s.kingdom === k)]).filter(g => g[1].length);
     if (dead.length) groups.push(['X', dead]);
     for (const [k, list] of groups) {
@@ -356,6 +356,27 @@ export class UI {
     }
   }
 
+  // What sets this individual's form apart from the rest of its species, if anything does.
+  variantLine(sp, sim) {
+    const all = sim.species[sp.sid].spop, t = sp.mut && TRAIT_BY_ID[sp.mut];
+    if (!t || sp.varOf < 0 || sp.pop >= all) return '';
+    return `<div class="inspect-meta">One of ${sp.pop === 1 ? 'only one' : sp.pop} with <b>${esc(t.name.toLowerCase())}</b>, out of ${all}. ${sp.pop === 1 ? 'It was born with it.' : 'It began in one newborn.'}</div>`;
+  }
+
+  // The forms a species currently comes in: the original, and every line that began with one different newborn.
+  formsBlock(sp, sim) {
+    const forms = sp.forms || [sp];
+    if (forms.length < 2) return '';
+    const all = Math.max(1, sim.species[sp.sid].spop);
+    const base = new Set(forms.reduce((a, f) => a.filter(x => f.traits.includes(x)), forms[0].traits.slice()));
+    const rows = forms.map(f => {
+      const extra = f.traits.filter(x => !base.has(x)).map(x => TRAIT_BY_ID[x].name.toLowerCase());
+      const label = extra.length ? 'with ' + extra.join(', ') : 'plain';
+      return `<span>${esc(label)}${f.minor ? ' <small>new</small>' : ''}</span><div class="meter"><i style="width:${Math.round(f.pop / all * 100)}%"></i></div><span>${f.pop}</span>`;
+    }).join('');
+    return `<div class="sp-her"><h4>Variations</h4><p>Each began in a single newborn. They spread, or vanish, with its descendants.</p><div class="sp-mut">${rows}</div></div>`;
+  }
+
   speciesRow(sp, sim) {
     const isDead = sp.extinctAt >= 0;
     const el = document.createElement('div');
@@ -363,10 +384,11 @@ export class UI {
     el.dataset.id = sp.id;
     const parent = sp.parent >= 0 ? sim.species[sp.parent] : null;
     const sub = isDead ? `Extinct ${KINGDOM_ONE[sp.kingdom]}${sp.stem ? ', the first lineage' : ''}. Lasted ${((sp.extinctAt - sp.born) / 60).toFixed(1)} min, peaked at ${sp.peak}`
-      : sp.stem ? 'the first lineage, still as it began · soup eater' : `${describe(sp)}${parent ? ' · from ' + parent.genus[0] + '. ' + parent.epithet : ''}`;
+      : sp.sid === 0 && sim.species[0].stem ? 'the first lineage' + (sp.forms && sp.forms.length > 1 ? ', with ' + (sp.forms.length - 1) + (sp.forms.length === 2 ? ' variation' : ' variations') : ', still as it began') + ' · soup eater'
+      : `${describe(sp)}${sp.forms && sp.forms.length > 1 ? ' · ' + sp.forms.length + ' forms' : ''}${parent && parent.sid !== sp.sid ? ' · from ' + parent.genus[0] + '. ' + parent.epithet : ''}`;
     el.innerHTML = `<button class="sp-head" type="button"><i class="sp-dot" style="background:${speciesCss(sp)}"></i>
       <span class="sp-name"><em>${isDead ? '† ' : ''}${esc(sp.genus)} ${esc(sp.epithet)}</em><small>${esc(sub)}</small></span>
-      <span class="sp-pop">${isDead ? '' : '<canvas width="128" height="48"></canvas><span class="sp-n">' + sp.pop + '</span>'}</span></button>`;
+      <span class="sp-pop">${isDead ? '' : '<canvas width="128" height="48"></canvas><span class="sp-n">' + sim.species[sp.sid].spop + '</span>'}</span></button>`;
     if (!isDead) spark(el.querySelector('canvas'), sp.hist, speciesCss(sp));
     if (this.openSp.has(sp.id) && !isDead) {
       const body = document.createElement('div');
@@ -377,7 +399,7 @@ export class UI {
         return `<span>${esc(lab.lo)}</span><div class="meter" title="${esc(gn.n)}"><i style="width:${Math.round(v * 100)}%"></i></div><span>${esc(lab.hi)}</span>`;
       }).join('');
       body.innerHTML = `<div class="sp-causes">${this.causeLine(sp, false)} · ${fmt(sp.births)} born${sp.kills ? ' · ' + fmt(sp.kills) + ' kills' : ''}</div>
-        <div class="sp-traits">${traits || '<span>No traits yet</span>'}</div>${this.heredity(sp)}<div class="sp-genes">${genes}</div>`;
+        <div class="sp-traits">${traits || '<span>No traits yet</span>'}</div>${this.formsBlock(sp, sim)}${this.heredity(sp)}<div class="sp-genes">${genes}</div>`;
       el.appendChild(body);
     }
     el.querySelector('.sp-head').onclick = () => {
@@ -393,7 +415,7 @@ export class UI {
   heredity(sp) {
     const lost = Math.max(0, sp.arisen - sp.fixedN - sp.segregating);
     let h = `<div class="sp-her"><h4>${sp.mods.sexual ? 'Sexual reproduction' : 'Clonal reproduction'}</h4>
-      <p>${sp.mods.sexual ? 'Two parents, genes reshuffled in every child, large mutations four times as often.' : 'Each child is a near copy of one parent. Change comes slowly, one lineage at a time.'}</p>
+      <p>${sp.mods.sexual ? 'Two parents, genes reshuffled in every child, large mutations four times as often.' : 'Each child is a near copy of one parent. A change stays in the line it arose in.'}</p>
       <p class="sp-count"><b>${fmt(sp.arisen)}</b> mutations arose · <b>${fmt(lost)}</b> lost · <b>${sp.segregating}</b> spreading · <b>${sp.fixedN}</b> fixed</p>`;
     if (sp.spread.length) {
       h += '<div class="sp-mut">' + sp.spread.map(a => `<span>${esc(mutName(a.g, a.d))} <small>${mutAmt(a.d)}</small></span><div class="meter"><i style="width:${Math.round(a.f * 100)}%"></i></div><span>${Math.round(a.f * 100)}%</span>`).join('') + '</div>';
@@ -434,7 +456,7 @@ export class UI {
   }
 
   speciesRows(sim) {
-    return sim.aliveSpecies().sort((a, b) => b.pop - a.pop).map(sp => ({ color: speciesCss(sp), html: `<em>${esc(sp.genus)} ${esc(sp.epithet)}</em>`, value: describe(sp) }));
+    return sim.kinds().sort((a, b) => b.spop - a.spop).map(sp => ({ color: speciesCss(sp), html: `<em>${esc(sp.genus)} ${esc(sp.epithet)}</em>`, value: describe(sp) }));
   }
 
   eraInterlude(sim, by, onDone) {
@@ -458,7 +480,8 @@ export class UI {
       { html: 'Reached', value: sim.world.era.name },
       { html: 'Deep time crossed', value: fmt(ERAS[0].mya - sim.mya()) + ' million years' },
       { html: 'Most alive at once', value: fmt(st.peak) },
-      { html: 'Species that ever lived', value: fmt(sim.species.length) },
+      { html: 'Species that ever lived', value: fmt(st.species) },
+      { html: 'Newborns with something new', value: `${fmt(st.mutants || 0)}, of which ${fmt(st.mutLost || 0)} left no line` },
       { html: 'Births', value: fmt(st.births) },
       { html: 'Time watched', value: `${mins}:${String(secs).padStart(2, '0')}` },
     ];
