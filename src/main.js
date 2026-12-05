@@ -85,7 +85,7 @@ const game = {
 
   enter() {
     this.demo = false; this.playing = true; this.modal = 0; this.speed = 1; this.lens = 0; this.hints = [];
-    this.tool = null; this.strike = null; this.shapeOpen = false; this.worldOpen = false; this.findIdx = 0; this.toldMutant = this.sim.time > 1; this.toldAt = {}; this.toldSex = false;
+    this.tool = null; this.strike = null; this.shapeOpen = false; this.worldOpen = false; this.findIdx = 0; this.toldMutant = this.sim.time > 1; this.toldAt = {}; this.toldMix = false; this.toldSex = false;
     this.view.setSim(this.sim);
     this.view.setLens(0);
     this.view.brush = null;
@@ -197,6 +197,7 @@ const game = {
           }[ev.found];
           const n = sim.species[child.sid].spop;
           if (FOUND && ev.one) { title = FOUND[0]; prio = 2; html = `One ${name(ev.parent)} cell was born different. Its ${n} descendants ${FOUND[1]} They keep to themselves now, a species of their own: ${name(ev.child)}. The rest carry on as they were.`; }
+          else if (ev.strangers) { title = 'Too different to breed'; prio = 2; html = `${name(ev.child)} and ${name(ev.parent)} were one species. They now differ by ${ev.diff} traits, more than two parents can bridge, and no pair between them can have young. They are two species.`; }
           else if (ev.fromSub) { title = 'Isolation made a species'; prio = 2; html = `The subspecies <em>${ev.fromSub}</em> of ${name(ev.parent)} lived apart too long to mix back. It is ${name(ev.child)} now.`; }
           else if (ev.niche) html = `Part of ${name(ev.parent)} took up another way of living and no longer breeds with the rest: ${name(ev.child)}, ${describe(child)}.`;
           else if (ev.leap) { prio = 2; title = 'A new kind of body'; html = `One newborn ${name(ev.parent)} had ${ev.trait.toLowerCase()}. Its ${n} descendants are their own species now: ${name(ev.child)}, ${describe(child)}.`; }
@@ -227,8 +228,24 @@ const game = {
             html: `A single ${name(ev.parent)} was born with <em>${t.name.toLowerCase()}</em>. ${t.desc} ${first ? 'Nothing chose this. If it leaves young they will have it too, and that is the only way it can spread. Most such lines die out.' : 'It is one among ' + sim.species[sim.species[ev.sp].sid].spop + '.'}`, x: ev.x, y: ev.y }, first ? 10000 : 6500, first ? 2 : 1);
           break;
         }
+        case 'mix': case 'cross': {
+          // sex deals a child some traits from each parent. Say so the first time, and when it makes something neither line had
+          const list = ids => ids.map(x => `<em>${TRAIT_BY_ID[x].name.toLowerCase()}</em>`).join(' and ');
+          if (ev.t === 'cross') {
+            this.view.fx({ k: 'mutant', x: ev.x, y: ev.y, sp: ev.sp });
+            if (sim.time - (this.toldAt.cross ?? -1e9) < 240) break;
+            this.toldAt.cross = sim.time;
+            ui.toast({ kind: 'good', title: 'Two lines in one child', html: `A newborn ${name(ev.sp)} has ${list(ev.own)} from one parent and ${list(ev.got)} from the other. Neither parent had both. No clone could have got there in one step.`, x: ev.x, y: ev.y }, 8000, 2);
+          } else if (!this.toldMix) {
+            this.toldMix = true;
+            const what = ev.got.length ? `has ${list(ev.got)} from one parent` + (ev.lost.length ? `, and lacks the other's ${list(ev.lost)}` : ', which the other never had') : `lacks ${list(ev.lost)}, which only one of its parents had`;
+            ui.toast({ kind: 'info', title: 'A child of two parents', html: `A newborn ${name(ev.sp)} ${what}. Where two parents differ, each trait comes from one or the other by the toss of a coin. Parents more than two traits apart cannot breed at all.`, x: ev.x, y: ev.y }, 8000);
+          }
+          break;
+        }
         case 'spreading': {
           const sp = sim.species[ev.sp], t = TRAIT_BY_ID[ev.trait];
+          if (ev.cross) { ui.toast({ kind: 'info', title: 'A combination is spreading', html: `${ev.n} of ${ev.of} ${name(ev.sp)} now carry a mix of traits that began in one child of two different lines.`, x: sp.cx, y: sp.cy }, 5500); break; }
           if (t && ev.of >= 16) ui.toast({ kind: 'info', title: 'A variation is spreading', html: `<em>${t.name}</em> began in one newborn ${name(ev.sp)}. ${ev.n} of ${ev.of} carry it now, all of them its descendants.`, x: sp.cx, y: sp.cy }, 5500, 0);
           break;
         }

@@ -83,7 +83,7 @@ Numbers live in `MUT`, `MUT_TRAIT`, `VAR_EST`, `SPEC_*`, `FIX_FRAC`, `SUB_*` and
 | Large tracked gene mutation, per birth | 6 % | 24 % |
 | A new discrete trait, per birth | 10–12 % by body plan, less as the tracking budget fills | twice that |
 | Genes inherited from | one parent | either parent, gene by gene |
-| Trait set inherited from | the parent | one parent or the other, whole |
+| Discrete traits inherited from | the parent | both: everything they share, and each trait only one has with even odds |
 
 The 24 genes are continuous, so most variation is the quiet kind: each child is a slightly inexact copy,
 and each individual is drawn with its own proportions (faster bodies longer and slimmer, armoured ones
@@ -99,8 +99,23 @@ this:
 4. **Fixed** when 95 % of the species carries it.
 5. **A species of its own** when the line is established and (a) is no longer the same kind of thing as
    its parent form, meaning a different body plan, kingdom or way of making a living, or (b) reproduces
-   clonally and has lived beside its parent for four minutes. Sexual lines of the same body plan keep
-   interbreeding and stay one species; their traits spread or vanish inside it.
+   clonally and has lived beside its parent for four minutes, or (c) is sexual and has become too unlike
+   the rest of its species for any pair between them to breed.
+
+**Two parents.** Once a line has sexual reproduction, a child with a partner in reach is built from both:
+
+- Genes come from either parent, gene by gene.
+- Traits both parents have, the child has. Of the traits only one parent has, the child gets each with
+  even odds. So a parent with a flagellum and a parent with cilia have children with neither, either or
+  both, a quarter each (`node test/mix.mjs` checks this). A combination neither line had starts, like any
+  other novelty, as one newborn.
+- The kind of body and the way of feeding (body-plan traits, chloroplasts and the like) come whole from
+  one parent.
+- **Only parents that are still alike can breed**: both sexual, same body plan, and no more than
+  `MATE_DIFF` = 2 traits apart. Lines of one species that drift further apart than that are connected
+  only through intermediate forms; when those die out, the species has become two. This is the biological
+  species concept (species as groups that can interbreed) applied literally.
+- With no partner in reach, a sexual organism still divides alone.
 
 What this borrows from, and where it departs:
 
@@ -146,10 +161,9 @@ What this borrows from, and where it departs:
 - **A caveat on sex.** In nature sex does not itself raise the mutation rate; bigger genomes and more
   germline divisions do. What sex contributes is recombination, which lets good mutations from different
   parents combine ([McDonald, Rice & Desai 2016](https://www.nature.com/articles/nature17143)). The game
-  ties both to one trait. Its recombination is also only half real: genes mix gene by gene, but a child
-  takes its *set of discrete traits* whole from one parent, so two traits that arose in different lines
-  cannot be combined by a cross. Sex is optional here (a sexual organism with no partner still divides),
-  as it is in many microbes and plants.
+  ties both to one trait. Its recombination is a coin toss per trait with no dominance, no chromosomes and
+  no linkage, and "too different to breed" counts discrete traits only, not how far the two genomes have
+  drifted. Sex is optional here, as it is in many microbes and plants.
 - **Subspecies use an FST-style index**: the share of all gene variation that lies between two groups
   rather than within them. Two groups are candidates when a barrier separates them (different bodies of
   water or landmasses, found by flood fill) or when they form two clearly separate clusters. A candidate
@@ -183,6 +197,7 @@ The simulation knows nothing about rendering; `main.js` steps it and drains its 
 node test/headless.mjs <seed> <seconds> [q]   # untouched world: population classes, ages, species and variant lines, save round-trip
 node test/diag.mjs     <seed> <seconds> [every]   # per-species energy, upkeep, stress and causes of death
 node test/split.mjs    <seed> <warmup> <after>    # raise a ridge through the largest aquatic species vs. a control
+node test/mix.mjs                                 # breed two sexual forms 4,000 times and count what the children get
 ```
 
 ## What was measured, and what was not
@@ -190,16 +205,22 @@ node test/split.mjs    <seed> <warmup> <after>    # raise a ridge through the la
 Everything below is from this version of the code. "Untouched" means no player input, natural disasters on.
 
 - **Twelve untouched worlds, 40 minutes each (seeds 1, 2, 3, 5, 7, 8, 11, 13, 17, 19, 23, 29).** All twelve
-  were alive at the end with 858–1,231 organisms; plants, fungi and animals were alive in all twelve, and
+  were alive at the end with 854–1,062 organisms; plants, fungi and animals were alive in all twelve, and
   so was the original, unchanged cell line.
-  **Heredity:** each world saw 408–574 newborns with a new trait. 72–78 % of those lines died out without
-  ever reaching ten carriers, 71–119 became established, 9–20 traits went on to be fixed in their species,
-  and 24–39 species existed at one time or another.
-  **Land:** every world ended with plants on land (115–203); the first appeared after 12–39 minutes. Five
-  had fungi on land and **only two had animals on land**.
-  **Pace:** the second age came at 5–14 minutes, the third at 10–26, the fourth at 12–36, and the last in
-  five worlds of twelve (25–37 minutes). The view reached the whole planet at 17–38 minutes. **Hunters**
-  were present 57–100 % of the time after the first seven minutes.
+  **Heredity:** each world saw 368–582 newborns with a new trait. 68–79 % of those lines died out without
+  ever reaching ten carriers, 58–134 became established, 13–27 traits went on to be fixed in their species,
+  and 24–33 species existed at one time or another.
+  **Sex:** 1–14 % of births had two parents (168–2,475 of 12,598–24,420). 4–216 children per world got a
+  mix of their parents' traits. Only 0–3 per world were combinations that no living line had, and just two
+  of those, in two worlds, went on to establish. At the end 2–30 % of organisms were sexual and 0–6
+  species of about 24 were wholly sexual. **No species split because its lines had become too different to
+  breed**: that rule exists and is tested, but nothing reached it in 40 minutes.
+  **Land:** every world ended with plants on land (85–208); the first appeared after 15–35 minutes. Seven
+  had fungi on land and **none had animals on land** (two of twelve did in the sweep before trait mixing;
+  twelve worlds cannot say whether that is the change or chance).
+  **Pace:** the second age came at 5–14 minutes, the third at 10–24, the fourth at 15–32, and the last in
+  two worlds of twelve (31–33 minutes). The view reached the whole planet at 18–33 minutes. **Hunters**
+  were present 70–100 % of the time after the first seven minutes.
 - **Pace varies a great deal by world.** Twelve more worlds (seeds 101–112) checked at 15 minutes: one was
   still single cells only, five were in the second age, three in the third, two in the fourth and one
   had reached the last.
@@ -212,11 +233,16 @@ Everything below is from this version of the code. "Untouched" means no player i
 - **Dividing a population (`test/split.mjs`).** Not rerun for this version. In the previous one a ridge had
   no detectable effect on speciation (two of four ridged species split within ten minutes, three of four
   controls did).
+- **Why sex stays uncommon.** A sexual line is one line among dozens and nothing makes it sweep. Giving
+  two-parent offspring 14–25 % cheaper upkeep, or 25–50 % longer lives, or removing the partner's cost,
+  changed the sexual share by less than the difference between one world and the next (four worlds, 30
+  minutes each), so none of those was kept. What decides it is which lines happen to become ancestors.
 - **In a browser.** Headless Chromium at phone size (390×844 and an emulated iPhone 13): the first mutant
-  newborn and its note, the Variations list in the Life sheet, the tool buttons, a world stepped to 23
-  minutes (23 species in 57 variant lines), and save and resume all ran with no console errors. It has
+  newborn and its note, the Variations list in the Life sheet, the tool buttons, the first "child of two
+  parents" note, a world stepped to 41 minutes (24 species in 99 variant lines), and save and resume all
+  ran with no console errors. It has
   **not** been run on a physical phone, and nobody has played a full session by hand.
-- **Not measured.** How often a world dies on its own over hours; whether sex pays in this version; whether
+- **Not measured.** How often a world dies on its own over hours; whether
   plants measurably suffer when decomposers are removed; the effect of each climate slider; frame rate on
   real devices.
 
@@ -233,7 +259,10 @@ This is a simulation with thumbs on it. The ones that matter:
   per-birth rates would show nothing in a lifetime, so about one birth in ten carries a new trait.
 - **Only so many lines can be followed.** At most 128 variant lines exist at once (48 not yet established,
   8 per species); trait mutation thins out as that fills. New body plans and ways of living are exempt
-  from the per-species limit.
+  from the per-species limit, and a sexual species may hold four more for mixes. A child whose mix cannot
+  be given a line of its own is built like one parent instead.
+- **"Too different to breed" is a chosen number**: two traits. One would rule out every new combination;
+  three was never reached in testing.
 - **At most 16 species**, plus 8 more for lines that are a different kind of thing from their parent. Worlds
   sit at that ceiling of 24 from about the twentieth minute, so late on a new species usually has to wait
   for an old one to die.
@@ -279,11 +308,13 @@ sweeps that gave a whole species a trait at once.
   because the one cell that had chloroplasts died, and the next has to be born.
 - **Whole organs still arrive in one birth.** See the heredity section; a trait is the last step of a
   history the game does not show.
-- **Sex only half recombines.** Genes mix; the set of discrete traits comes whole from one parent.
+- **Sex is uncommon and arrives late.** Trait mixing needs a sexual species with several lines in it, and
+  in most worlds there are none for the first 20 minutes. New combinations are rare (0–3 per world in 40
+  minutes) and no species has yet been seen to split by becoming too different to breed.
 - **The species count pins at 24** late in a run.
 - **The close-up is brief.** The camera frames everything alive, so it pulls back within seconds of the
   first division as the two cells swim apart.
 - **A ridge had no measurable effect on speciation in the previous version**, and that has not been
   retested.
 - **Performance is untested on real phones.** It has only been run in headless Chromium with software GL.
-  Each variant line is its own draw call (57 at 23 minutes in the test above), which is more than before.
+  Each variant line is its own draw call (99 at 41 minutes in the test above), which is more than before.

@@ -270,7 +270,7 @@ export class UI {
     for (let k = 0; k < GENES.length; k++) if (sim.atag[i * GENES.length + k]) carried++;
     el.innerHTML = `<div class="inspect-head"><em style="color:${subCss(sp, sim.asub[i])}">${esc(sp.genus)} ${esc(sp.epithet)}${esc(subName)}</em><span class="inspect-meta">gen ${sim.agen[i]}</span></div>
       <div class="inspect-meta">${esc(describe(sp))} · ${sim.species[sp.sid].spop} alive · ${state}</div>${this.variantLine(sp, sim)}
-      <div class="inspect-meta">${sp.mods.sexual ? 'Born of two parents' : 'A clone of its parent'}${carried ? ` · carries ${carried} tracked ${carried === 1 ? 'mutation' : 'mutations'}` : ''}</div>
+      <div class="inspect-meta">${sim.atwo[i] ? 'Born of two parents' : 'A clone of its parent'}${carried ? ` · carries ${carried} tracked ${carried === 1 ? 'mutation' : 'mutations'}` : ''}</div>
       <div class="meter" title="Energy"><i style="width:${Math.round(e * 100)}%;background:${e < 0.25 ? 'var(--coral)' : 'var(--glow)'}"></i></div>
       <div class="gene-rows">${rows}</div>`;
   }
@@ -359,6 +359,7 @@ export class UI {
   // What sets this individual's form apart from the rest of its species, if anything does.
   variantLine(sp, sim) {
     const all = sim.species[sp.sid].spop, t = sp.mut && TRAIT_BY_ID[sp.mut];
+    if (sp.cross && sp.pop < all) return `<div class="inspect-meta">One of ${sp.pop === 1 ? 'only one' : sp.pop} with this mix of traits, out of ${all}. It began in one child of two different lines.</div>`;
     if (!t || sp.varOf < 0 || sp.pop >= all) return '';
     return `<div class="inspect-meta">One of ${sp.pop === 1 ? 'only one' : sp.pop} with <b>${esc(t.name.toLowerCase())}</b>, out of ${all}. ${sp.pop === 1 ? 'It was born with it.' : 'It began in one newborn.'}</div>`;
   }
@@ -372,9 +373,9 @@ export class UI {
     const rows = forms.map(f => {
       const extra = f.traits.filter(x => !base.has(x)).map(x => TRAIT_BY_ID[x].name.toLowerCase());
       const label = extra.length ? 'with ' + extra.join(', ') : 'plain';
-      return `<span>${esc(label)}${f.minor ? ' <small>new</small>' : ''}</span><div class="meter"><i style="width:${Math.round(f.pop / all * 100)}%"></i></div><span>${f.pop}</span>`;
+      return `<span>${esc(label)}${f.minor ? ' <small>new</small>' : ''}${f.cross ? ' <small>mixed</small>' : ''}</span><div class="meter"><i style="width:${Math.round(f.pop / all * 100)}%"></i></div><span>${f.pop}</span>`;
     }).join('');
-    return `<div class="sp-her"><h4>Variations</h4><p>Each began in a single newborn. They spread, or vanish, with its descendants.</p><div class="sp-mut">${rows}</div></div>`;
+    return `<div class="sp-her"><h4>Variations</h4><p>Each began in a single newborn. They spread, or vanish, with its descendants.${sp.mods.sexual ? ' Where two parents differ, their child draws each trait from one or the other.' : ''}</p><div class="sp-mut">${rows}</div></div>`;
   }
 
   speciesRow(sp, sim) {
@@ -415,7 +416,7 @@ export class UI {
   heredity(sp) {
     const lost = Math.max(0, sp.arisen - sp.fixedN - sp.segregating);
     let h = `<div class="sp-her"><h4>${sp.mods.sexual ? 'Sexual reproduction' : 'Clonal reproduction'}</h4>
-      <p>${sp.mods.sexual ? 'Two parents, genes reshuffled in every child, large mutations four times as often.' : 'Each child is a near copy of one parent. A change stays in the line it arose in.'}</p>
+      <p>${sp.mods.sexual ? 'Two parents when a partner is near. Genes are reshuffled in every child, and so are the traits its parents do not share. Parents more than two traits apart cannot breed.' : 'Each child is a near copy of one parent. A change stays in the line it arose in.'}</p>
       <p class="sp-count"><b>${fmt(sp.arisen)}</b> mutations arose · <b>${fmt(lost)}</b> lost · <b>${sp.segregating}</b> spreading · <b>${sp.fixedN}</b> fixed</p>`;
     if (sp.spread.length) {
       h += '<div class="sp-mut">' + sp.spread.map(a => `<span>${esc(mutName(a.g, a.d))} <small>${mutAmt(a.d)}</small></span><div class="meter"><i style="width:${Math.round(a.f * 100)}%"></i></div><span>${Math.round(a.f * 100)}%</span>`).join('') + '</div>';
@@ -482,6 +483,7 @@ export class UI {
       { html: 'Most alive at once', value: fmt(st.peak) },
       { html: 'Species that ever lived', value: fmt(st.species) },
       { html: 'Newborns with something new', value: `${fmt(st.mutants || 0)}, of which ${fmt(st.mutLost || 0)} left no line` },
+      { html: 'Born of two parents', value: `${fmt(st.sexBirths || 0)}, ${fmt(st.mixedBirths || 0)} with a mix of their traits` },
       { html: 'Births', value: fmt(st.births) },
       { html: 'Time watched', value: `${mins}:${String(secs).padStart(2, '0')}` },
     ];
