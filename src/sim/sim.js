@@ -3,7 +3,7 @@
 
 import { Rng, clamp, smooth } from './rng.js';
 import { NG, GI } from './genes.js';
-import { TRAIT_BY_ID, KEYSTONES, KEYSTONE_NEED, aggregateMods, eligibleTraits, tierTraitCount, keystoneFor, kingdomForGuild } from './traits.js';
+import { TRAIT_BY_ID, KEYSTONES, KEYSTONE_NEED, SEX_GATE, aggregateMods, eligibleTraits, tierTraitCount, keystoneFor, kingdomForGuild } from './traits.js';
 import { World, WORLD, HALF, ERAS, NCELL, G, CELL } from './world.js';
 import { makeGenus, makeEpithet } from './names.js';
 import { EVENT_BY_ID, scheduleEvent } from './events.js';
@@ -1667,7 +1667,7 @@ export class Sim {
   pickMutation(sp, child, room) {
     const rng = this.rng, have = new Set(sp.traits);
     const ks = keystoneFor(sp);
-    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED
+    if (ks && this.time - sp.planAt >= KEY_WAIT[sp.plan] && (tierTraitCount(sp, sp.plan) >= KEYSTONE_NEED || (SEX_GATE && ks.req && ks.req.includes('sex')))
       && (!ks.req || ks.req.every(r => have.has(r))) && rng.chance(0.5)) return { id: ks.id };
     const free = sp.kingdom === 'M' && sp.plan === 0 && sp.guild === 3;
     if (free && rng.chance(0.45)) {
@@ -1693,7 +1693,7 @@ export class Sim {
     }
     const pool = eligibleTraits(sp).filter(t => !(free && t.id in FOUNDER_ARCH));
     if (!pool.length) return null;
-    const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? (sp.plan >= 1 ? 8 : 3) : 1) / x.rarity);
+    const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? (SEX_GATE === 1 ? (sp.plan >= 1 ? 8 : 14) : SEX_GATE === 2 ? (sp.plan >= 1 ? 24 : 3) : (sp.plan >= 1 ? 8 : 3)) : 1) / x.rarity);
     return { id: t.id };
   }
 
