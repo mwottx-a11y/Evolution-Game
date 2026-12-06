@@ -51,9 +51,17 @@ follows the edge of the dish as it grows. Keys on desktop: space (speed), `s` (s
   it never hangs over the edge. Population room, crowding limits and disaster sizes all scale with it.
 - **The first lineage stays.** The original form never changes. Anything new is a descendant that was
   born different; the unchanged cells go on dividing beside it.
-- **New ways of living start in one cell.** A free-living grazer cell can be born with chloroplasts (it
-  eats light), with enzymes for rot, with the chemistry to burn vent minerals (only near a vent), or
-  with the means to engulf its neighbours. Whether that one cell leaves a lineage is up to the world.
+- **New ways of living: drawn or gradual (chosen on the start screen, per world).**
+  *Drawn* (the default): a free-living grazer cell can be born with chloroplasts (it eats light), with
+  enzymes for rot, with the chemistry to burn vent minerals (only near a vent), or with the means to engulf
+  its neighbours. Whether that one cell leaves a lineage is up to the world.
+  *Gradual* (experimental): nothing is drawn. The feeding genes (light, vent chemistry, dead matter, diet)
+  drift a little with every birth; rare large changes to them stand in for engulfed lodgers and borrowed
+  genes. Each cell's way of living is read off its numbers, and when a party of a species living another
+  way reaches 10 members and 12 % of the species for 20 seconds, it is a species of its own. The names
+  (*chloroplasts*, *rot enzymes*, *sulphur enzymes*, *phagocytosis*) are then attached as descriptions and
+  follow what a single-cell line actually does; they change nothing. A line's kingdom is set by how the cell
+  that took the first step to a body was living. See the measurements for what this costs.
 - **Sex comes before bodies.** Only a line that already has sexual reproduction can take the step to
   many cells, so everything with a body has two parents when a partner is in reach.
 - **Kingdoms.** A sexual cell line whose newborn has cell adhesion commits to a kingdom by how it makes its
@@ -199,6 +207,9 @@ The simulation knows nothing about rendering; `main.js` steps it and drains its 
 
 ## Headless tools
 
+`test/proto/` holds the prototype described under *The trait-physics prototype*:
+`node test/proto/run.mjs <seed> <seconds> [key=value ...]`.
+
 ```sh
 node test/headless.mjs <seed> <seconds> [q]   # untouched world: population classes, ages, species and variant lines, save round-trip
 node test/diag.mjs     <seed> <seconds> [every]   # per-species energy, upkeep, stress and causes of death
@@ -239,6 +250,16 @@ Everything below is from this version of the code. "Untouched" means no player i
 - **The first five minutes of 100 worlds (seeds 1–100).** None died; one dipped below six organisms after
   the first half minute. 16 cells by about 32 s. Light eaters were established by five minutes in 67
   worlds; in the other 33 the dish was still all grazers living on soup.
+- **Drawn against gradual, the same twelve worlds, 40 minutes.** Drawn (this version): plants in all 12,
+  fungi in 9, animals (20+) in 7, hunters in 10, vent dwellers in 2, plants on land in 11, land animals in
+  1, three or more ages in 12; light eaters first split off at a median of 4 minutes, rot eaters 8,
+  hunters 11, vent dwellers once (35). Gradual: **light and rot eaters in all 12** (medians 10 and 15
+  minutes), **vent dwellers in 6** (16), hunters in 5 (26); plants (20+) in 10, animals in 7, **fungi in
+  none**, plants on land in 2, land animals in none, three or more ages in 2. Gradual is the more faithful
+  model at the bottom of the tree and the worse game above it. Fungi fail because rot eating arises in
+  many lines at once: a dozen small rot-eating microbe species share the dead matter, and the 30–46 fungal
+  colonies per world that arise never get past a handful of cells. Four earlier settings of the gradual
+  rules were swept; this one had the most hunters.
 - **Dividing a population (`test/split.mjs`).** Not rerun for this version. In the previous one a ridge had
   no detectable effect on speciation (two of four ridged species split within ten minutes, three of four
   controls did).
@@ -257,6 +278,30 @@ Everything below is from this version of the code. "Untouched" means no player i
 - **Not measured.** How often a world dies on its own over hours; whether
   plants measurably suffer when decomposers are removed; the effect of each climate slider; frame rate on
   real devices.
+
+## The trait-physics prototype
+
+Before changing the game, a separate model (`test/proto/eco.mjs`, run on the game's own planet) tested the
+research report's first option in its pure form: no trait catalogue at all. Each individual carries eleven
+numbers (cell size, cells per body, shares of feeding effort on light, vent chemistry, dead matter and
+other organisms, preferred prey size, motility, defence, drought tolerance, preferred temperature).
+Every effect comes from shared rules: metabolic scaling (upkeep and intake ∝ mass^0.75), a convex
+trade-off between ways of feeding, light shared within a grid cell with taller bodies served first,
+nutrients taken up when energy is fixed and returned when it is burnt, a size-ratio kernel for predation,
+handling time and interference between hunters, self/non-self recognition, abiotic soup that oxygen ends,
+drought cost rising inland and uphill, and division of labour (a body of many cells escapes part of the
+single cell's feeding trade-off). Species are clusters found afterwards; names are read off the numbers.
+
+Results, 12 worlds × 40 minutes on the settings that worked best: light eaters evolved from soup eaters
+in 8 (12–26 minutes), multicellular bodies in 8, and the soup eaters stayed on as decomposers; **three of
+twelve died out in the first minutes** because the soup ran out before photosynthesis arose, no world
+ended with more than 32 animals, and plants reached land (10+ at once) in 4. Hand-built predators injected into evolved worlds
+died out every time: boom and bust, and at about a thousand bodies the energy pyramid leaves almost
+nothing for a third level. Every knob traded one result for another (too little convexity and everything
+is a mixotroph; too much and nothing crosses to a new way of feeding; less soup and worlds die, more and
+soup eaters win). Conclusion: rules over numbers deliver the bottom of the tree without a catalogue;
+bodies, hunters and land did not follow within 40 minutes at this population size. That is why the game
+took only the founding of ways of life from it, and only as an option.
 
 ## Hands on the scale
 
@@ -286,7 +331,11 @@ This is a simulation with thumbs on it. The ones that matter:
 - **Cell adhesion is made worth having** (cheaper upkeep, longer life, more reserves). Without that, no
   colonial newborn ever left a lineage in testing.
 - **A newborn with a new way of living gets its genes moved** 85 % of the way to that way of life, and the
-  mineral-burning change is only drawn near a vent, where it is not an instant death.
+  mineral-burning change is only drawn near a vent, where it is not an instant death (drawn worlds).
+- **Gradual worlds:** large changes to the four feeding genes are 0.25–0.5 instead of 0.1–0.24 (without
+  this, light eaters took about twice as long and land plants reached 3 of 12 worlds); and past 24
+  species, only a way of living that no species has yet is given a name (without this, hunters were never
+  named a species).
 - **Competition is with your own kind of living.** Crowding counts only neighbours of the same body plan
   and the same trade, and only fellow absorbers shade a light eater. A hunter born into a species of
   grazers may eat them.
@@ -321,6 +370,8 @@ sweeps that gave a whole species a trait at once.
 
 - **It is slow at 1×.** Expect the first colonies after 3–17 minutes, the first land plants after 12–38 if
   at all within 40, and land animals rarely. The speed button goes to 4×.
+- **Gradual worlds are the experimental mode**: no fungi and few land plants within 40 minutes (see the
+  measurements). They are there because they are closer to how life did it, not because they play better.
 - **Animals are the kingdom most often missing.** Two of twelve worlds had none at 40 minutes.
 - **Some worlds wait a long time for light eaters.** In about a third there are none at five minutes,
   because the one cell that had chloroplasts died, and the next has to be born.

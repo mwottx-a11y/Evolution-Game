@@ -45,9 +45,18 @@ const VAR_EST = 10;               // carriers at which a mutant line counts as e
 const SEX_DRAW = 0.35;            // share of a single cell's new traits that are sexual reproduction, until its line has it
 export const MATE_DIFF = 2;       // two sexual parents can differ by this many traits and still have young; past that they are strangers
 const SPEC_POP = 12, SPEC_TIME = 240;   // an established clonal line that has lived beside its parent this long is a species
-// ways of making a living that a free single cell can stumble into, each a single large change in one cell
+// How a way of making a living begins, chosen per world (sim.gradual):
+// - drawn (the default): a free single cell can be born with a new way of living, each a single large change
+//   in one cell that brings the machinery with it (FOUNDER).
+// - gradual: nothing is drawn. Every cell carries numbers for how much light, vent chemistry and dead matter
+//   it can use and how much it hunts; they drift a little with every birth, and a part of a species whose
+//   numbers have carried it into another way of living splits off (see the niche split). The names are
+//   attached afterwards, as a description of what the numbers already do.
 const FOUNDER = [{ arch: 0, trait: 'chloroplast', w: 6 }, { arch: 2, trait: 'saprotroph', w: 4 }, { arch: 1, trait: 'chemoenzyme', w: 3 }, { arch: 4, trait: 'phago', w: 3 }];
+const WAY_NAME = { 0: 'chloroplast', 1: 'chemoenzyme', 2: 'saprotroph', 4: 'phago' };
 const FOUNDER_ARCH = { chloroplast: 0, saprotroph: 2, chemoenzyme: 1, phago: 4 };
+const FEED_K = 2.2;               // the machinery for light, vents or the dead: from the gene alone when gradual, from the named trait when drawn
+const NICHE_MIN = 10, NICHE_SHARE = 0.12, NICHE_HOLD = 20;   // a party living another way splits off at this size and share, after this long
 const STEM_KEEP = 6;              // the first lineage's last few cells go dormant instead of dying
 const EVENTS_FROM = 20;           // the planet keeps its moods to itself until the dish is this wide
 const O2_HALF = 150, O2_TIME = 500;   // photosynthesis (energy per second) at which oxygen sits halfway; how slowly the air follows
@@ -128,6 +137,7 @@ export class Sim {
     this.nextEvent = 70; this.nextSpeciation = 90;
     this.scope = { x: 0, y: 0, hx: 0, hy: 0, r: 999, max: 999, open: true }; this.soup = 1; this.stage = STAGES.length;
     this.uid = 1;
+    this.gradual = !!opts.gradual;
     this.alleleSeq = 1; this.alleles = {};
     this._tagAcc = 0; this._subAcc = 0;
 
@@ -376,9 +386,12 @@ export class Sim {
     const size = g[o + gSIZE], armor = g[o + gARMOR], weapon = g[o + gWEAPON], diet = g[o + gDIET];
     const mass = 0.5 + size * 1.8;
     const metab = 0.6 + g[o + gMETAB] * 0.9;
-    const photoCap = g[o + gPHOTO] * 0.2 * m.photo * PHOTO_K[K][plan];
-    const chemoCap = g[o + gCHEMO] * 0.2 * m.chemo * CHEMO_PLAN[plan];
-    const decompCap = g[o + gDECOMP] * 0.2 * m.decomp * DECOMP_K[K][plan];
+    const gr = this.gradual, tr = sp.traits;
+    const photoCap = g[o + gPHOTO] * 0.2 * (gr || tr.includes('chloroplast') ? FEED_K : 1) * m.photo * PHOTO_K[K][plan];
+    const chemoCap = g[o + gCHEMO] * 0.2 * (gr || tr.includes('chemoenzyme') ? FEED_K : 1) * m.chemo * CHEMO_PLAN[plan];
+    const decompCap = g[o + gDECOMP] * 0.2 * (gr || tr.includes('saprotroph') ? FEED_K : 1) * m.decomp * DECOMP_K[K][plan];
+    // the means to hunt: engulfing, then jaws. Drawn, it comes with phagocytosis; gradual, with a taste for flesh
+    const hunt = gr ? smooth(0.45, 0.8, diet) : tr.includes('phago') ? 1 : 0;
     let auto = photoCap + chemoCap + decompCap;
     // absorbing only pays for a body committed to it: a swimmer with a few chloroplasts gets very little
     const commit = K === 'P' || K === 'F' ? 1 : Math.min(1, (auto / 0.25) ** 2);
@@ -389,19 +402,19 @@ export class Sim {
     this.drad[i] = 0.42 + size * 0.62;
     this.dspd[i] = sp.rooted ? 0 : (2.4 + g[o + gSPEED] * 5.2) * (0.7 + 0.3 * metab) * (1 - 0.28 * armor) * (1 - 0.18 * size) * (1 - 0.4 * sess) * m.speed * (K === 'P' || K === 'F' ? 0.5 : 1);
     this.dsense[i] = sp.rooted ? 7 : (4.5 + g[o + gSENSE] * 10.5) * m.sense;
-    this.datk[i] = (0.2 + weapon) * m75 * (1 + m.attack);
+    this.datk[i] = (0.2 + weapon) * m75 * (1 + m.attack + 0.15 * hunt);
     this.ddef[i] = clamp(armor * 0.55 + m.defense, 0, 0.85);
     this.dmaxE[i] = 60 * mass * m.energy;
     // a rooted body pays for no brain, senses or muscle
     this.dup[i] = 0.62 * m75 * metab * (1 + (still ? 0 : 0.45 * g[o + gBRAIN] + 0.2 * g[o + gSENSE] + 0.3 * weapon) + 0.3 * armor
       + 0.15 * g[o + gIMM] + 0.12 * g[o + gCAMO] + 0.12 * g[o + gTOX] + 0.12 * g[o + gUV] + 0.25 * g[o + gPHOTO] + 0.25 * g[o + gCHEMO] + 0.25 * g[o + gDECOMP]) * m.upkeep * (sp.rooted ? 0.8 : 1);
-    this.dpower[i] = mass * (0.5 + weapon * 1.2) * (1 + m.attack);
+    this.dpower[i] = mass * (0.5 + weapon * 1.2) * (1 + m.attack + 0.15 * hunt);
     this.dtough[i] = mass * (0.6 + armor * 0.9 + weapon * 0.5) * (1 + m.defense + m.retaliate * 0.4);
     this.ddrive[i] = still ? -1 : (diet - 0.3) * 1.2 + g[o + gAGGRO] * 0.35;
     this.dmaxAge[i] = (55 + g[o + gLONG] * 95) * m.life * (sp.rooted ? 1.5 : 1) / (0.75 + 0.25 * metab);
     this.dthink[i] = sp.rooted ? 1.1 : (0.5 - 0.28 * g[o + gBRAIN]) * m.think;
     this.dplant[i] = still ? 0 : clamp(Math.pow(1 - diet, 0.7) * 0.9 + m.plant, 0, 1.3);
-    this.dmeat[i] = still ? 0 : clamp(Math.pow(diet, 0.7) * 0.9 + m.meat, 0, 1.3);
+    this.dmeat[i] = still ? 0 : clamp(Math.pow(diet, 0.7) * 0.9 + m.meat + 0.3 * hunt, 0, 1.3);
     this.dphoto[i] = photoCap * commit; this.dchemo[i] = chemoCap * commit; this.ddecomp[i] = decompCap * commit; this.dauto[i] = auto;
     this.dclass[i] = K === 'P' ? 0 : K === 'F' ? 1 : auto > 0.25 ? (decompCap > photoCap + chemoCap ? 1 : 0) : 2;
     this.dcamo[i] = clamp(g[o + gCAMO] * 0.6 + m.camo, 0, 0.85);
@@ -1141,7 +1154,10 @@ export class Sim {
       let mutant = false;
       if (rng.next() < macroP) {
         let q = rng.int(NG - 1); if (q >= gHUE) q++;
-        const was = tmp[q], v = clamp(was + (rng.next() < 0.5 ? -1 : 1) * (0.1 + rng.next() * 0.14), 0, 1);
+        // ways of feeding are the exception to small steps: in life a whole capability can arrive at once, in an
+        // engulfed lodger or a gene borrowed from a neighbour. Still at random: any newborn, either direction
+        const feed = this.gradual && (q === gPHOTO || q === gCHEMO || q === gDECOMP || q === gDIET);
+        const was = tmp[q], v = clamp(was + (rng.next() < 0.5 ? -1 : 1) * (feed ? 0.25 + rng.next() * 0.25 : 0.1 + rng.next() * 0.14), 0, 1);
         if (Math.abs(v - was) > 0.05) {
           const id = this.alleleSeq++;
           this.alleles[id] = { g: q, d: v - was, t: this.time, gen: this.agen[i] + 1, sp: sp.id, fx: [], hf: [] };
@@ -1318,6 +1334,7 @@ export class Sim {
         // how this species makes its living, read off its members
         const ph = arr[NG + 4] / pop, ch = arr[NG + 5] / pop, de = arr[NG + 6] / pop;
         sp.guild = ph + ch + de > 0.25 ? (de > ph + ch ? 2 : ch > ph ? 1 : 0) : arr[NG + 7] > pop * 0.5 ? 4 : 3;
+        if (this.gradual && sp.plan === 0 && pop >= 8) this.nameWay(sp);
         this.guildPop[sp.guild] += pop;
       }
     }
@@ -1434,9 +1451,11 @@ export class Sim {
     }
     let nSpecies = this.speciesCount();
     const basins = this.world.basins();
-    // members of one species that have come to live in different ways (one drifting and absorbing, one
-    // swimming and eating) no longer compete or breed as one: the smaller party is its own species
-    if (live) for (const sp of this.species.slice()) {
+    // members of one species whose numbers have carried them into another way of living (light, vents, the dead,
+    // grazing, hunting) no longer compete or breed as one: once the party is big enough and has lasted, it is its
+    // own species. This is how every way of life after the first begins. Nothing draws it; it is read off the numbers
+    if (live && !this.gradual) for (const sp of this.species.slice()) {
+      // (drawn: by kind of body and eating only, absorbing or moving)
       if (sp.extinctAt >= 0 || sp.plan > 1 || nSpecies >= MAX_SPECIES) continue;
       const all = [].concat(...(groups[sp.id] || []).filter(Boolean));
       if (all.length < 30) { sp.nicheAt = 0; continue; }
@@ -1449,6 +1468,29 @@ export class Sim {
       sp.nicheAt = 0;
       const set = new Set(minor);
       if (this.speciate(sp, 0, null, minor)) {
+        nSpecies++;
+        const gs = groups[sp.id];
+        for (let k = 0; k < gs.length; k++) if (gs[k]) gs[k] = gs[k].filter(i => !set.has(i));
+      }
+    }
+    if (live && this.gradual) for (const sp of this.species.slice()) {
+      if (sp.extinctAt >= 0 || sp.plan > 1 || nSpecies >= MAX_SPECIES + 20) continue;
+      const all = [].concat(...(groups[sp.id] || []).filter(Boolean));
+      if (all.length < 2 * NICHE_MIN) { sp.nicheAt = 0; continue; }
+      const by = [[], [], [], [], []];
+      for (const i of all) by[this.wayOf(i)].push(i);
+      // the largest party living otherwise than the species as a whole
+      let way = -1;
+      for (let k = 0; k < 5; k++) if (k !== sp.guild && (way < 0 || by[k].length > by[way].length)) way = k;
+      const minor = by[way];
+      if (minor.length < Math.max(NICHE_MIN, all.length * NICHE_SHARE) || (sp.nicheWay !== undefined && sp.nicheWay !== way)) { sp.nicheAt = 0; sp.nicheWay = undefined; continue; }
+      // the browser can follow only so many species: past MAX_SPECIES + 8, only a way of living no species has yet is given a name
+      if (nSpecies >= MAX_SPECIES + 8 && this.guildPop[way] >= 3) { sp.nicheAt = 0; sp.nicheWay = undefined; continue; }
+      if (!sp.nicheAt) { sp.nicheAt = this.time; sp.nicheWay = way; continue; }
+      if (this.time - sp.nicheAt < NICHE_HOLD) continue;
+      sp.nicheAt = 0; sp.nicheWay = undefined;
+      const set = new Set(minor);
+      if (this.speciate(sp, 0, null, minor, way)) {
         nSpecies++;
         const gs = groups[sp.id];
         for (let k = 0; k < gs.length; k++) if (gs[k]) gs[k] = gs[k].filter(i => !set.has(i));
@@ -1595,8 +1637,10 @@ export class Sim {
     let d = memo.get(key);
     if (d === undefined) {
       d = 0;
-      for (const t of a.traits) if (!b.traits.includes(t)) d++;
-      for (const t of b.traits) if (!a.traits.includes(t)) d++;
+      // (gradual: the names for ways of living are descriptions, not differences)
+      const skip = t => this.gradual && t in FOUNDER_ARCH;
+      for (const t of a.traits) if (!b.traits.includes(t) && !skip(t)) d++;
+      for (const t of b.traits) if (!a.traits.includes(t) && !skip(t)) d++;
       memo.set(key, d);
     }
     return d;
@@ -1673,7 +1717,7 @@ export class Sim {
     // sex is the door to everything with more than one cell. It is not held back by how many lines a species
     // is already followed in, and it turns up often: every way of living needs its own sexual line to build bodies
     if (sp.plan === 0 && !have.has('sex') && rng.chance(SEX_DRAW)) return { id: 'sex' };
-    const free = sp.kingdom === 'M' && sp.plan === 0 && sp.guild === 3;
+    const free = !this.gradual && sp.kingdom === 'M' && sp.plan === 0 && sp.guild === 3;
     if (free && rng.chance(0.45)) {
       const opts = FOUNDER.filter(f => {
         if (have.has(f.trait)) return false;
@@ -1695,7 +1739,7 @@ export class Sim {
       }
       if (opts.length) return { id: rng.pick(opts), borrowed: true };
     }
-    const pool = eligibleTraits(sp).filter(t => !(free && t.id in FOUNDER_ARCH));
+    const pool = eligibleTraits(sp).filter(t => !((free || this.gradual) && t.id in FOUNDER_ARCH));
     if (!pool.length) return null;
     const t = rng.weighted(pool, x => (x.era === sp.plan ? 3 : 1) * (x.final ? 4 : 1) * (x.id === 'sex' ? 3 : 1) / x.rarity);
     return { id: t.id };
@@ -1714,10 +1758,13 @@ export class Sim {
     v.form = sp.form; v.variant = sp.variant; v.planAt = sp.planAt; v.cards = (sp.cards || 0) + 1;
     if (arch !== undefined) v.guild = arch;
     const wasLand = sp.mods.landOK;
+    // the first body settles the kingdom, by how the cell that took the step was making its living
+    const step = TRAIT_BY_ID[pick.id];
+    if (this.gradual && step && step.plan && step.plan > v.plan && v.kingdom === 'M') v.guild = this.wayOf(child);
     this.addTrait(v, pick.id);
     sp.pop--; v.pop++; this.asp[child] = v.id; this.asub[child] = 0;
     this.species[v.sid].nforms++; this.formsAlive++; this.minorAlive++;
-    // a new way of feeding is one large change, and it comes with the machinery: the cell that swallowed a
+    // (drawn) a new way of feeding is one large change, and it comes with the machinery: the cell that swallowed a
     // green lodger photosynthesises from the first day. Everything after that is refinement.
     if (arch !== undefined) { const to = ARCHETYPES[arch].genes; for (const k in to) this.genes[o + GI[k]] += (to[k] - this.genes[o + GI[k]]) * 0.85; }
     if (v.mods.landOK && !wasLand) this.genes[o + gHAB] = Math.min(1, this.genes[o + gHAB] + 0.2);
@@ -1807,7 +1854,27 @@ export class Sim {
 
   // A daughter species buds off: a whole subspecies that has drifted far enough (fromSub), or the few
   // carriers of a new trait, who start out as neighbours of the first one to have it.
-  speciate(parent, fromSub = 0, traitId = null, list = null) {
+  // A single-cell line's name for its way of living follows what its members do now. (Once it has a body, its
+  // kingdom is settled and the name stays.)
+  nameWay(sp) {
+    const want = WAY_NAME[sp.guild] || null;
+    if (want && sp.traits.includes(want) && sp.traits.every(t => !(t in FOUNDER_ARCH) || t === want)) return;
+    if (!want && !sp.traits.some(t => t in FOUNDER_ARCH)) return;
+    const keep = sp.traits.filter(t => !(t in FOUNDER_ARCH));
+    sp.traits = want ? keep.concat(want) : keep;
+    sp.tkey = null; if (this._diff) this._diff.clear();
+    sp.mods = modsFor(sp); sp.geomVersion++;
+  }
+
+  // How one organism makes its living, read off its numbers: 0 light, 1 vents, 2 the dead, 3 grazing, 4 hunting.
+  wayOf(i) {
+    const c = this.dclass[i];
+    if (c === 0) return this.dchemo[i] > this.dphoto[i] ? 1 : 0;
+    if (c === 1) return 2;
+    return this.ddrive[i] > 0.1 && this.dmeat[i] > this.dplant[i] ? 4 : 3;
+  }
+
+  speciate(parent, fromSub = 0, traitId = null, list = null, way = -1) {
     const rng = this.rng;
     let members = list || [];
     if (!list) for (let i = 0; i < this.n; i++) if (this.asp[i] === parent.id && (!fromSub || this.asub[i] === fromSub)) members.push(i);
@@ -1824,6 +1891,14 @@ export class Sim {
       traits: parent.traits, plan: parent.plan, parent: parent.id, lineage: parent.lineage, kingdom: parent.kingdom, guild: parent.guild,
     });
     sp.cards = parent.cards; sp.planAt = parent.planAt; sp.form = parent.form; sp.variant = parent.variant;
+    // a party that has come to live another way: called after what it now does, and wearing that way's colour
+    let found = -1;
+    if (way >= 0 && way !== parent.guild) {
+      sp.guild = way;
+      if (FOUND_HUE[way] && sp.kingdom === 'M') sp.hue = rng.range(FOUND_HUE[way][0], FOUND_HUE[way][1]) % 1;
+      if (WAY_NAME[way] && !sp.traits.includes(WAY_NAME[way])) { sp.traits = sp.traits.concat(WAY_NAME[way]); sp.mods = modsFor(sp); }
+      found = way;
+    }
     this.stats.species++;
     const old = this.species[parent.sid];
     for (const i of members) {
@@ -1834,7 +1909,7 @@ export class Sim {
     if (sub) { sub.gone = true; sub.pop = 0; }
     sp.geomVersion++;
     for (const i of members) this.derive(i);
-    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, fromSub: sub ? sub.name : '', trait: '', leap: false, niche: !!list, found: -1 });
+    this.emit({ t: 'speciation', parent: parent.id, child: sp.id, x: sx, y: sy, fromSub: sub ? sub.name : '', trait: '', leap: false, niche: !!list, found, one: found >= 0, gradual: true });
     return sp;
   }
 
@@ -1889,7 +1964,7 @@ export class Sim {
     const food = [];
     for (let f = 0; f < this.fn; f++) if (this.falive[f]) food.push(r2(this.fx[f]), r2(this.fy[f]), this.ftype[f], r2(this.fval[f]), r2(this.fttl[f]));
     return {
-      v: 6, scope: this.scope, soup: this.soup, stage: this.stage, quiet: !!this.quiet, dial: this.dial, dialTarget: this.dialTarget, strikeAt: this.strikeAt, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s,
+      v: 6, gradual: this.gradual, scope: this.scope, soup: this.soup, stage: this.stage, quiet: !!this.quiet, dial: this.dial, dialTarget: this.dialTarget, strikeAt: this.strikeAt, alleles: this.alleles, alleleSeq: this.alleleSeq, seed: this.seed, era: this.eraIdx, time: this.time, eraTime: this.eraTime, rng: this.rng.s,
       hand: this.hand, photoRate: this.photoRate,
       over: this.over, won: this.won, stats: this.stats, nextEvent: this.nextEvent, nextSpeciation: this.nextSpeciation,
       lastEvent: this.lastEvent, pending: this.pending, uid: this.uid,
@@ -1907,7 +1982,7 @@ export class Sim {
     sim.over = d.over; sim.won = d.won; sim.stats = d.stats; sim.nextEvent = d.nextEvent; sim.nextSpeciation = d.nextSpeciation;
     sim.lastEvent = d.lastEvent; sim.pending = d.pending || []; sim.uid = d.uid || 1;
     for (const k of DIALS) { sim.dial[k] = (d.dial && d.dial[k]) || 0; sim.dialTarget[k] = (d.dialTarget && d.dialTarget[k]) || 0; }
-    sim.strikeAt = d.strikeAt || 0; sim.world.dial = sim.dial; sim.quiet = !!d.quiet;
+    sim.strikeAt = d.strikeAt || 0; sim.gradual = !!d.gradual; sim.world.dial = sim.dial; sim.quiet = !!d.quiet;
     sim.world.restoreDynamic(d.world || {});
     sim.scope = d.scope; sim.soup = d.soup; sim.stage = d.stage;
     sim.alleles = d.alleles || {}; sim.alleleSeq = d.alleleSeq || 1;

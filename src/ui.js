@@ -86,6 +86,8 @@ export class UI {
     $('lifeClose').onclick = () => this.closeLife();
     for (const id of ['life', 'menu']) $(id).addEventListener('pointerdown', e => { if (e.target === $(id)) { if (id === 'life') this.closeLife(); else this.closeMenu(); } });
     $('seedShuffle').onclick = () => { $('seedInput').value = randomSeed(); };
+    $('originsBtn').onclick = () => { g.setGradual(!g.gradual); this.setOrigins(); };
+    this.setOrigins();
     $('beginBtn').onclick = () => g.begin($('seedInput').value.trim().toUpperCase() || randomSeed());
     $('resumeBtn').onclick = () => g.resume();
   }
@@ -152,6 +154,7 @@ export class UI {
     this.syncDials(true); this.setQuiet();
     this.refresh();
   }
+  setOrigins() { $('originsBtn').textContent = 'New ways of life: ' + (this.g.gradual ? 'gradual' : 'drawn'); $('originsBtn').setAttribute('aria-pressed', this.g.gradual ? 'true' : 'false'); }
   setQuiet() { const s = this.g.sim; $('quietBtn').textContent = 'Natural disasters: ' + (s && s.quiet ? 'off' : 'on'); }
 
   // ── HUD ────────────────────────────────────────────────────────────────

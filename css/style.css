@@ -235,3 +235,4 @@ h1, h2 { font-family: var(--display); font-weight: 400; margin: 0; text-wrap: ba
 .census-cause { display: flex; flex-wrap: wrap; gap: 1px 10px; font-variant-numeric: tabular-nums; }
 .census-cause b { color: var(--ink); }
 .census-line em { font-family: var(--display); font-style: italic; }
+.seed-row .origins { flex: 1; height: 44px; }

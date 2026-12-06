@@ -9,7 +9,7 @@ import { View, LENSES } from './render/view.js';
 import { UI, randomSeed, mutName, mutAmt, describe, KINGDOM } from './ui.js';
 import { Sound } from './audio.js';
 
-const SAVE_KEY = 'clade.save.v2', HINT_KEY = 'clade.hints.v2';
+const SAVE_KEY = 'clade.save.v2', HINT_KEY = 'clade.hints.v2', ORIGINS_KEY = 'clade.origins';
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage may be unavailable */ } },
@@ -42,6 +42,10 @@ const game = {
     requestAnimationFrame(t => this.frame(t));
   },
 
+  // How new ways of living begin in worlds started from now on (see sim.js): a choice kept between visits.
+  get gradual() { return store.get(ORIGINS_KEY) === 'gradual'; },
+  setGradual(on) { store.set(ORIGINS_KEY, on ? 'gradual' : 'drawn'); },
+
   // A world that runs behind the title screen.
   startDemo() {
     this.demo = true; this.playing = false;
@@ -56,7 +60,7 @@ const game = {
   begin(seedText) {
     this.sound.unlock();
     this.seedText = seedText;
-    this.sim = new Sim({ seed: hashStr(seedText) });
+    this.sim = new Sim({ seed: hashStr(seedText), gradual: this.gradual });
     this.enter();
     this.ui.toast({ kind: 'good', title: 'One cell', text: 'Alone in a drop of young sea, eating what drifts past. Everything that will ever live here descends from it.' }, 8000);
     if (!store.get(HINT_KEY)) {
@@ -190,13 +194,14 @@ const game = {
           this.view.fx({ k: 'speciation', x: ev.x, y: ev.y });
           let html, title = 'A new species', prio = 1;
           const FOUND = {
-            0: ['Light eaters', 'carry green lodgers and live on sunlight. What they shed feeds the rest, and the oxygen they give off will change the air.'],
+            0: ['Light eaters', 'live on sunlight. What they shed feeds the rest, and the oxygen they give off will change the air.'],
             1: ['Rock eaters', 'burn the minerals pouring from a vent.'],
             2: ['Rot eaters', 'digest the dead from the outside in, and give back the nutrients that light eaters are built from.'],
             4: ['Hunters', 'wrap themselves around their neighbours and digest them.'],
           }[ev.found];
           const n = sim.species[child.sid].spop;
-          if (FOUND && ev.one) { title = FOUND[0]; prio = 2; html = `One ${name(ev.parent)} cell was born different. Its ${n} descendants ${FOUND[1]} They keep to themselves now, a species of their own: ${name(ev.child)}. The rest carry on as they were.`; }
+          if (FOUND && ev.one && ev.gradual) { title = FOUND[0]; prio = 2; html = `Generation by generation, small differences in each newborn carried part of ${name(ev.parent)} into another way of living. These ${n} ${FOUND[1]} They no longer compete or breed with the rest: a species of their own, ${name(ev.child)}. Nothing chose this. The ones that fed better left more young.`; }
+          else if (FOUND && ev.one) { title = FOUND[0]; prio = 2; html = `One ${name(ev.parent)} cell was born different. Its ${n} descendants ${FOUND[1]} They keep to themselves now, a species of their own: ${name(ev.child)}. The rest carry on as they were.`; }
           else if (ev.strangers) { title = 'Too different to breed'; prio = 2; html = `${name(ev.child)} and ${name(ev.parent)} were one species. They now differ by ${ev.diff} traits, more than two parents can bridge, and no pair between them can have young. They are two species.`; }
           else if (ev.fromSub) { title = 'Isolation made a species'; prio = 2; html = `The subspecies <em>${ev.fromSub}</em> of ${name(ev.parent)} lived apart too long to mix back. It is ${name(ev.child)} now.`; }
           else if (ev.niche) html = `Part of ${name(ev.parent)} took up another way of living and no longer breeds with the rest: ${name(ev.child)}, ${describe(child)}.`;
